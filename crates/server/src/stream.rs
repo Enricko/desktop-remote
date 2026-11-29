@@ -8,6 +8,7 @@
 //! - **Keep-alive**: statistik dikirim tiap detik; sesi ditutup jika browser diam > 30 detik.
 
 use axum::extract::ws::{Message, WebSocket};
+use desktop_remote_core::{access, platform};
 use desktop_remote_core::capture::{self, RemoteInputEvent};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
@@ -150,13 +151,19 @@ fn width_levels(native: usize, p: &Profile) -> Vec<usize> {
     if keep.is_empty() { vec![v[0]] } else { keep }
 }
 
+/// Mengembalikan (username, role) sesi saat ini, atau None jika sesi sudah tidak berlaku
+pub type AccessCheck = Arc<dyn Fn() -> Option<(String, String)> + Send + Sync>;
+
 pub async fn run(
     socket_tx: SplitSink<WebSocket, Message>,
     mut ws_rx: SplitStream<WebSocket>,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
     fps: u64,
     mode: StreamMode,
+    access_check: AccessCheck,
 ) {
+    let mut who = access_check();
+    let mut who_checked = Instant::now();
     let profile = mode.profile();
     let fps = fps.clamp(5, profile.max_fps);
     let shared = Arc::new(Shared::default());
@@ -203,7 +210,18 @@ pub async fn run(
                             RemoteInputEvent::ForceKeyframe => shared.force_kf.store(true, Ordering::Release),
                             RemoteInputEvent::Ping => {}
                             other => {
-                                let _ = capture::inject_input(&other);
+                                if who_checked.elapsed() > Duration::from_secs(3) {
+                                    who = access_check();
+                                    who_checked = Instant::now();
+                                }
+                                // Akun "Hanya lihat" (atau sesi yang sudah dicabut): input ditolak
+                                match &who {
+                                    Some((name, role)) if access::can_control(role) => {
+                                        access::note_remote_input(name, role);
+                                        let _ = capture::inject_input(&other);
+                                    }
+                                    _ => {}
+                                }
                             }
                         }
                     }
@@ -363,6 +381,9 @@ fn capture_loop(
                 "backend": cap.backend(),
                 "mode": mode.name(),
                 "limited": stall_ms > 300,
+                // Kondisi yang dikunci Windows (gambar/kontrol tampak berhenti)
+                "secure_desktop": platform::secure_desktop_active(),
+                "admin_window": platform::blocked_admin_window(),
             });
             if out_tx.blocking_send(Out::Text(stats.to_string())).is_err() {
                 break;

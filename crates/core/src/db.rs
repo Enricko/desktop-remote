@@ -148,7 +148,7 @@ impl Database {
         if username.is_empty() || password.len() < 4 {
             return Err(anyhow!("Username tidak boleh kosong & password minimal 4 karakter"));
         }
-        let role = if role == "admin" { "admin" } else { "user" };
+        let role = crate::access::normalize_role(role);
         let hash = Self::hash_password(password)?;
         let now = Utc::now().to_rfc3339();
         let conn = self.conn.lock().unwrap();
@@ -204,8 +204,46 @@ impl Database {
         Ok(())
     }
 
+    /// Ubah hak akses akun. Admin terakhir tidak boleh diturunkan.
+    pub fn set_user_role(&self, user_id: i64, role: &str) -> Result<String> {
+        let role = crate::access::normalize_role(role);
+        let conn = self.conn.lock().unwrap();
+        let (username, current): (String, String) = conn
+            .query_row("SELECT username, role FROM users WHERE id = ?1", params![user_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .context("akun tidak ditemukan")?;
+        if current == "admin" && role != "admin" {
+            let admins: i64 =
+                conn.query_row("SELECT COUNT(*) FROM users WHERE role = 'admin' AND enabled = 1", [], |r| r.get(0))?;
+            if admins <= 1 {
+                return Err(anyhow!("Minimal harus ada satu admin aktif"));
+            }
+        }
+        conn.execute("UPDATE users SET role = ?1 WHERE id = ?2", params![role, user_id])?;
+        Ok(username)
+    }
+
+    /// Tolak jika `user_id` adalah satu-satunya admin aktif
+    fn guard_last_admin(conn: &Connection, user_id: i64) -> Result<()> {
+        let role: Option<String> = conn
+            .query_row("SELECT role FROM users WHERE id = ?1 AND enabled = 1", params![user_id], |r| r.get(0))
+            .ok();
+        if role.as_deref() == Some("admin") {
+            let admins: i64 =
+                conn.query_row("SELECT COUNT(*) FROM users WHERE role = 'admin' AND enabled = 1", [], |r| r.get(0))?;
+            if admins <= 1 {
+                return Err(anyhow!("Minimal harus ada satu admin aktif"));
+            }
+        }
+        Ok(())
+    }
+
     pub fn toggle_user_enabled(&self, user_id: i64, enabled: bool) -> Result<()> {
         let conn = self.conn.lock().unwrap();
+        if !enabled {
+            Self::guard_last_admin(&conn, user_id)?;
+        }
         conn.execute(
             "UPDATE users SET enabled = ?1 WHERE id = ?2",
             params![if enabled { 1 } else { 0 }, user_id],
@@ -218,6 +256,7 @@ impl Database {
 
     pub fn delete_user(&self, user_id: i64) -> Result<()> {
         let conn = self.conn.lock().unwrap();
+        Self::guard_last_admin(&conn, user_id)?;
         conn.execute("DELETE FROM users WHERE id = ?1", params![user_id])?;
         Ok(())
     }

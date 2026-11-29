@@ -12,6 +12,7 @@ use axum::{
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use futures_util::{SinkExt, StreamExt};
+use desktop_remote_core::access;
 use desktop_remote_core::{
     capture,
     config::{AppConfig, NetworkMode},
@@ -27,6 +28,7 @@ use std::sync::Arc;
 use tower_http::trace::TraceLayer;
 use tracing::info;
 
+mod chat;
 mod stream;
 
 const SESSION_COOKIE: &str = "dr_session";
@@ -61,6 +63,7 @@ struct RemoteTemplate {
     device_name: String,
     username: String,
     is_admin: bool,
+    can_control: bool,
     default_password: bool,
 }
 
@@ -269,6 +272,7 @@ async fn remote_page(
     render_template(RemoteTemplate {
         device_name: cfg.device_name,
         is_admin: user.role == "admin",
+        can_control: access::can_control(&user.role),
         default_password: user.role == "admin" && state.db.admin_uses_default_password(),
         username: user.username,
     })
@@ -333,7 +337,13 @@ async fn handle_remote_socket(
 
     if screen.real_capture {
         // Streaming adaptif + kontrol aliran ACK (lihat stream.rs)
-        stream::run(ws_tx, ws_rx, state.stop_signal.subscribe(), fps, mode).await;
+        // Hak kontrol dicek ulang berkala: jika admin mengubah peran / memutus akun, langsung berlaku
+        let st = Arc::clone(&state);
+        let token = user.token.clone();
+        let check: stream::AccessCheck = Arc::new(move || {
+            st.db.validate_session(&token).ok().flatten().map(|s| (s.username, s.role))
+        });
+        stream::run(ws_tx, ws_rx, state.stop_signal.subscribe(), fps, mode, check).await;
     } else {
         // MODE SIMULASI LINUX: echo event input agar bisa tes WebSocket
         let cfg = state.get_config();
@@ -600,13 +610,49 @@ async fn toggle_user_action(
         return redirect_with_flash("Akses ditolak.").into_response();
     }
     let enabled = form.enabled != 0;
-    let _ = state.db.toggle_user_enabled(form.user_id, enabled);
+    if let Err(e) = state.db.toggle_user_enabled(form.user_id, enabled) {
+        return redirect_with_flash(&format!("Gagal: {e}")).into_response();
+    }
     redirect_with_flash(if enabled {
         "User diaktifkan."
     } else {
         "User dinonaktifkan & sesinya diputus."
     })
     .into_response()
+}
+
+#[derive(Deserialize)]
+struct RoleUserForm {
+    user_id: i64,
+    role: String,
+}
+
+async fn role_user_action(
+    State(state): State<Arc<CoreState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    Form(form): Form<RoleUserForm>,
+) -> Response {
+    let Some(user) = current_session(&state, &jar) else {
+        return Redirect::to("/login").into_response();
+    };
+    if user.role != "admin" {
+        return redirect_with_flash("Akses ditolak.").into_response();
+    }
+    match state.db.set_user_role(form.user_id, &form.role) {
+        Ok(name) => {
+            let label = access::role_label(access::normalize_role(&form.role));
+            let _ = state.db.add_audit(
+                &user.username,
+                "user_role",
+                &extract_client_ip(&headers, peer),
+                &format!("Hak akses {name} diubah menjadi {label}"),
+            );
+            redirect_with_flash(&format!("Hak akses '{name}' sekarang: {label}.")).into_response()
+        }
+        Err(e) => redirect_with_flash(&format!("Gagal mengubah hak akses: {e}")).into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -625,7 +671,9 @@ async fn delete_user_action(
     if user.role != "admin" {
         return redirect_with_flash("Akses ditolak.").into_response();
     }
-    let _ = state.db.delete_user(form.user_id);
+    if let Err(e) = state.db.delete_user(form.user_id) {
+        return redirect_with_flash(&format!("Gagal menghapus: {e}")).into_response();
+    }
     redirect_with_flash("User dihapus.").into_response()
 }
 
@@ -726,6 +774,12 @@ pub fn build_router(state: Arc<CoreState>) -> Router {
         .route("/logout", post(logout_submit))
         .route("/remote", get(|| async { Redirect::permanent("/") }))
         .route("/ws/rdp", get(ws_rdp_handler))
+        .route("/ws/chat", get(chat::ws_chat))
+        .route("/ws/audio", get(chat::ws_audio))
+        .route("/ws/host-call", get(chat::ws_host_call))
+        .route("/host/call", get(chat::host_call_page))
+        .route("/assets/voice.js", get(chat::voice_js))
+        .route("/assets/rnnoise.wasm", get(chat::rnnoise_wasm))
         .route("/api/download-rdp", get(download_rdp_file))
         .route("/api/health", get(health_api))
         .route("/api/session", get(session_api))
@@ -736,6 +790,7 @@ pub fn build_router(state: Arc<CoreState>) -> Router {
         .route("/admin/users/create", post(create_user_action))
         .route("/admin/users/password", post(update_password_action))
         .route("/admin/users/toggle", post(toggle_user_action))
+        .route("/admin/users/role", post(role_user_action))
         .route("/admin/users/delete", post(delete_user_action))
         .route("/admin/sessions/kick", post(kick_session_action))
         .layer(TraceLayer::new_for_http())
@@ -759,6 +814,9 @@ pub async fn serve_listener(state: Arc<CoreState>, listener: tokio::net::TcpList
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    // Matikan algoritma Nagle: paket kecil (suara 20 ms, input mouse) langsung dikirim,
+    // tidak ditahan menunggu ACK -> suara panggilan tidak datang bergerombol.
+    .tcp_nodelay(true)
     .with_graceful_shutdown(async move {
         while !*stop_rx.borrow_and_update() {
             if stop_rx.changed().await.is_err() {

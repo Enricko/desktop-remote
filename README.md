@@ -11,6 +11,9 @@ Kendalikan PC Windows dari HP, laptop, atau browser mana pun. Cukup **1 file `De
   - Hanya bagian layar yang berubah yang dikirim; frame penuh di-encode paralel di semua core CPU.
   - Kontrol aliran berbasis ACK: frame lama tidak menumpuk, jeda tidak makin lama saat internet lambat.
   - Sambung ulang otomatis saat koneksi putus.
+- **Suara PC** ikut terdengar di browser (video, musik, game).
+- **Chat & panggilan suara dua arah** — antara aplikasi PC dan browser, dengan notifikasi pesan/panggilan masuk. Suara lewat koneksi remote yang sama (jalan juga lewat Cloudflare Tunnel).
+- **Port web bisa diatur** di Pengaturan (default 8787).
 - **Remote Desktop Windows (RDP)** — aktifkan RDP & firewall dalam 1 klik dan unduh file `.rdp` siap pakai.
 - **Akses dari mana saja** — jaringan lokal (LAN), Tailscale VPN, domain publik, atau Cloudflare Tunnel (`cloudflared` sudah tertanam di dalam `.exe`). Cloudflare Tunnel cukup dipasang dengan tombol **Login dengan Cloudflare**, tanpa menyalin token.
 - **Selalu layar penuh** — saat internet lambat, ketajaman turun seperti YouTube (1080p → 720p → 480p), tetapi layar tidak mengecil.
@@ -82,3 +85,7 @@ Aplikasi yang sudah terpasang akan mendeteksi versi baru, dan setelah update men
 
 - Encoding video H.264 (NVENC / AMF / QuickSync) agar tetap mulus di internet lambat.
 - Sinkronisasi clipboard dua arah & transfer file.
+
+## Lisensi pihak ketiga
+
+- RNNoise (Xiph.Org, BSD-3-Clause), versi WebAssembly dari [@jitsi/rnnoise-wasm](https://github.com/jitsi/rnnoise-wasm) (Apache-2.0) — lihat `crates/server/assets/rnnoise-LICENSE.txt`.

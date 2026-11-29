@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Panggilan Suara · {{DEVICE}}</title>
+  <style>
+    :root { --bg:#f3f5f9; --card:#ffffff; --text:#111827; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; --red:#dc2626; --green:#16a34a; }
+    @media (prefers-color-scheme: dark) { :root { --bg:#0b1220; --card:#131c2e; --text:#e5e7eb; --muted:#94a3b8; --line:#243047; --accent:#3b82f6; --red:#ef4444; --green:#22c55e; } }
+    * { box-sizing:border-box; }
+    html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:"Segoe UI", system-ui, sans-serif; }
+    body { display:flex; align-items:center; justify-content:center; padding:16px; }
+    .card { width:100%; max-width:340px; background:var(--card); border:1px solid var(--line); border-radius:18px; padding:28px 22px; text-align:center; }
+    .avatar { width:84px; height:84px; margin:0 auto 14px; border-radius:50%; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-size:34px; font-weight:700; position:relative; }
+    .avatar::after { content:""; position:absolute; inset:-8px; border-radius:50%; border:3px solid var(--green); opacity:0; transform:scale(.9); transition:opacity .1s, transform .1s; }
+    .avatar.talk::after { opacity:.9; transform:scale(1); }
+    h1 { font-size:19px; margin:0 0 6px; }
+    #status { color:var(--muted); font-size:14px; min-height:20px; }
+    #timer { font-variant-numeric:tabular-nums; font-size:15px; margin-top:6px; color:var(--text); min-height:20px; }
+    .btns { display:flex; gap:14px; justify-content:center; margin-top:24px; }
+    button { border:none; border-radius:999px; height:52px; min-width:52px; padding:0 20px; font-size:15px; font-weight:600; cursor:pointer; color:#fff; background:var(--accent); font-family:inherit; }
+    button.secondary { background:transparent; color:var(--text); border:1px solid var(--line); }
+    button.secondary.on { background:var(--red); color:#fff; border-color:var(--red); }
+    button.end { background:var(--red); }
+    button[hidden] { display:none; }
+    .note { margin-top:18px; font-size:12px; color:var(--muted); line-height:1.5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="avatar" id="avatar"><svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg></div>
+    <h1 id="title">Panggilan suara</h1>
+    <div id="status">Menyiapkan mikrofon...</div>
+    <div id="timer"></div>
+    <div class="btns">
+      <button class="primary" id="btn-start" hidden>Mulai bicara</button>
+      <button class="secondary" id="btn-mute" hidden>Mic: aktif</button>
+      <button class="secondary" id="btn-iso" title="Hanya suara bicara yang terkirim; bising diredam">Isolasi suara: aktif</button>
+      <button class="end" id="btn-end">Akhiri</button>
+    </div>
+    <p class="note">Gunakan headset/earphone agar suara Anda tidak bergema di sisi lawan bicara.</p>
+  </div>
+  <script src="/assets/voice.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const params = new URLSearchParams(location.search);
+    const key = params.get('k') || '';
+    const auto = params.get('auto') || '';
+    let ws = null, peer = '', callState = 'idle', startedAt = 0, timer = null, closing = false;
+    const voice = new DRVoice((buf) => { if (ws && ws.readyState === 1) ws.send(buf); });
+    voice.onLevel = (lv) => $('avatar').classList.toggle('talk', lv > 0.06);
+
+    function status(t) { $('status').textContent = t; }
+    function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+    function finish(msg) {
+      if (closing) return;
+      closing = true;
+      voice.stop();
+      clearInterval(timer);
+      status(msg);
+      $('btn-mute').hidden = true;
+      $('btn-end').textContent = 'Tutup';
+      setTimeout(() => window.close(), 1800);
+    }
+    function startTalking() {
+      voice.start();
+      startedAt = Date.now();
+      $('btn-mute').hidden = false;
+      $('title').textContent = peer ? 'Terhubung dengan ' + peer : 'Terhubung';
+      status('Panggilan berlangsung');
+      timer = setInterval(() => {
+        const s = Math.floor((Date.now() - startedAt) / 1000);
+        $('timer').textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+      }, 500);
+      if (voice.needsGesture) {
+        $('btn-start').hidden = false;
+        status('Klik "Mulai bicara" untuk mengaktifkan suara');
+      }
+    }
+
+    $('btn-start').onclick = async () => { await voice.resume(); $('btn-start').hidden = true; status('Panggilan berlangsung'); };
+    function isoUi() { $('btn-iso').textContent = 'Isolasi suara: ' + (voice.isolation ? 'aktif' : 'mati'); $('btn-iso').classList.toggle('on', !voice.isolation); }
+    $('btn-iso').onclick = () => { voice.setIsolation(!voice.isolation); isoUi(); };
+    isoUi();
+    $('btn-mute').onclick = () => {
+      voice.setMuted(!voice.muted);
+      $('btn-mute').classList.toggle('on', voice.muted);
+      $('btn-mute').textContent = voice.muted ? 'Mic: mati' : 'Mic: aktif';
+    };
+    $('btn-end').onclick = () => {
+      if (closing) { window.close(); return; }
+      if (callState !== 'idle') send({ type: 'call', action: callState === 'ringing_from_client' ? 'decline' : 'end' });
+      finish('Panggilan diakhiri');
+    };
+    window.addEventListener('beforeunload', () => { if (!closing && callState !== 'idle') send({ type: 'call', action: 'end' }); });
+
+    async function main() {
+      try {
+        await voice.prepare();
+      } catch (e) {
+        status('Mikrofon tidak bisa dipakai: ' + (e && e.message ? e.message : e));
+        $('btn-end').textContent = 'Tutup';
+        closing = true;
+        return;
+      }
+      ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/host-call?k=' + encodeURIComponent(key));
+      ws.binaryType = 'arraybuffer';
+      ws.onmessage = (ev) => {
+        if (typeof ev.data !== 'string') { voice.receive(ev.data); return; }
+        const m = JSON.parse(ev.data);
+        if (m.type === 'init') {
+          callState = m.call;
+          peer = m.call_peer || '';
+          if (auto === 'accept') {
+            if (m.call !== 'ringing_from_client') { finish('Panggilan sudah berakhir'); return; }
+            send({ type: 'call', action: 'accept' });
+          } else if (auto === 'ring') {
+            if (m.call !== 'idle') { finish('Sedang ada panggilan lain'); return; }
+            $('title').textContent = 'Memanggil...';
+            status('Menunggu pengguna di browser mengangkat');
+            send({ type: 'call', action: 'ring' });
+          }
+          return;
+        }
+        if (m.type !== 'call') return;
+        callState = m.state;
+        if (!m.from_host && m.name) peer = m.name;
+        if (m.action === 'accept' && m.state === 'active') startTalking();
+        else if (m.action === 'decline') finish(m.from_host ? 'Panggilan ditolak' : 'Panggilan ditolak oleh ' + (m.name || 'pengguna'));
+        else if (m.action === 'end') finish('Panggilan berakhir');
+        else if (m.action === 'busy') finish('Sedang ada panggilan lain');
+        else if (m.state === 'idle' && !closing) finish('Panggilan berakhir');
+      };
+      ws.onclose = () => { if (!closing) finish('Koneksi terputus'); };
+    }
+    main();
+  </script>
+</body>
+</html>

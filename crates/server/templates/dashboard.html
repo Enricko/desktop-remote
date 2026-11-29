@@ -35,6 +35,11 @@
     .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:16px; }
     .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:18px; margin-bottom:16px; }
     .grid .card { margin-bottom:0; }
+    .users-grid { grid-template-columns:minmax(0, 3fr) minmax(300px, 2fr); }
+    .acts { display:flex; align-items:center; gap:6px; flex-wrap:nowrap; justify-content:flex-end; }
+    .acts select { height:32px; padding:0 28px 0 10px; width:auto; min-width:132px; font-size:13px; }
+    .acts .btn-sm { white-space:nowrap; }
+    @media (max-width: 900px) { .users-grid { grid-template-columns:1fr; } }
     .card h2 { margin:0 0 4px; font-size:15px; }
     .card p.sub { margin:0 0 14px; font-size:13px; color:var(--muted); line-height:1.5; }
 
@@ -83,7 +88,8 @@
     @media (max-width: 600px) {
       .head { gap:6px; padding:10px 12px; }
       .head .back-lbl, .head .theme-lbl { display:none; }
-      .grid { grid-template-columns:1fr; }
+      .grid, .users-grid { grid-template-columns:1fr; }
+      .acts { flex-wrap:wrap; justify-content:flex-start; }
       .st .v { font-size:13px; }
     }
   </style>
@@ -96,7 +102,7 @@
         <span class="back-lbl">Kembali ke </span>Remote
       </a>
       <h1>Pengaturan<small>{{ config.device_name }} · {{ current_user.username }} ({{ current_user.role }})</small></h1>
-      <button class="btn" type="button" onclick="drToggleTheme()" title="Ganti mode terang / gelap"><span data-theme-label="icon">☾</span><span class="theme-lbl" data-theme-label="text">Mode gelap</span></button>
+      <button class="btn" type="button" onclick="drToggleTheme()" title="Ganti mode terang / gelap"><span data-theme-label="icon" style="display:inline-flex"></span><span class="theme-lbl" data-theme-label="text">Mode gelap</span></button>
       <form method="post" action="/logout" style="margin:0;">
         <button class="btn btn-danger" type="submit">Keluar</button>
       </form>
@@ -257,7 +263,7 @@
               <tr>
                 <td><strong>{{ s.username }}</strong>{% if s.token == current_user.token %} <span class="pill ok">Anda</span>{% endif %}</td>
                 <td><code>{{ s.ip_address }}</code></td>
-                <td><div class="ua" title="{{ s.user_agent }}">{{ s.user_agent }}</div></td>
+                <td><div class="ua" title="{{ s.user_agent }}" data-ua="{{ s.user_agent }}">{{ s.user_agent }}</div></td>
                 <td style="white-space:nowrap;" data-time="{{ s.created_at }}">{{ s.created_at }}</td>
                 <td>
                   {% if current_user.role == "admin" && s.token != current_user.token %}
@@ -275,7 +281,7 @@
       </div>
 
       {% if current_user.role == "admin" %}
-      <div class="grid">
+      <div class="grid users-grid">
         <div class="card">
           <h2>Daftar akun</h2>
           <p class="sub">Beri tiap orang akun sendiri agar aktivitasnya tercatat.</p>
@@ -285,11 +291,19 @@
               <tbody>
                 {% for u in users %}
                 <tr>
-                  <td><strong>{{ u.username }}</strong> <span class="pill {% if u.role == "admin" %}admin{% endif %}">{{ u.role }}</span><br/><small style="color:var(--muted)">{{ u.display_name }}</small></td>
+                  <td><strong>{{ u.username }}</strong>{% if u.username == current_user.username %} <span class="pill admin">Admin · Anda</span>{% endif %}{% if u.display_name != u.username %}<br/><small style="color:var(--muted)">{{ u.display_name }}</small>{% endif %}</td>
                   <td>{% if u.enabled %}<span class="pill ok">Aktif</span>{% else %}<span class="pill danger">Nonaktif</span>{% endif %}</td>
                   <td>
                     {% if u.username != current_user.username %}
-                    <div class="row">
+                    <div class="acts">
+                      <form method="post" action="/admin/users/role" style="margin:0;">
+                        <input type="hidden" name="user_id" value="{{ u.id }}" />
+                        <select name="role" onchange="this.form.submit()" title="Hak akses" aria-label="Hak akses {{ u.username }}">
+                          <option value="user" {% if u.role == "user" %}selected{% endif %}>Kontrol penuh</option>
+                          <option value="viewer" {% if u.role == "viewer" %}selected{% endif %}>Hanya lihat</option>
+                          <option value="admin" {% if u.role == "admin" %}selected{% endif %}>Admin</option>
+                        </select>
+                      </form>
                       <form method="post" action="/admin/users/toggle" style="margin:0;">
                         <input type="hidden" name="user_id" value="{{ u.id }}" />
                         <input type="hidden" name="enabled" value="{% if u.enabled %}0{% else %}1{% endif %}" />
@@ -331,8 +345,9 @@
             <input type="password" name="password" placeholder="minimal 4 karakter" required autocomplete="new-password" />
             <label class="f">Hak akses</label>
             <select name="role">
-              <option value="user">Pengguna — hanya remote</option>
-              <option value="admin">Admin — bisa ubah pengaturan</option>
+              <option value="user">Kontrol penuh — mouse &amp; keyboard</option>
+              <option value="viewer">Hanya lihat — tidak bisa mengontrol</option>
+              <option value="admin">Admin — kontrol + kelola pengaturan &amp; pengguna</option>
             </select>
             <div class="actions"><button class="btn btn-primary" type="submit">Buat akun</button></div>
           </form>
@@ -398,6 +413,17 @@
         setTimeout(() => { b.textContent = old; }, 1500);
       }).catch(() => prompt('Salin alamat ini:', text));
     }));
-  </script>
+  
+    // User-Agent mentah -> "Chrome · Windows" (detail lengkap tetap ada di tooltip)
+    document.querySelectorAll('[data-ua]').forEach((el) => {
+      const ua = el.dataset.ua || '';
+      const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad|iPod/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows'
+        : /Mac OS X|Macintosh/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
+      const br = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /SamsungBrowser/.test(ua) ? 'Samsung Internet'
+        : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+      if (br || os) el.textContent = [br, os].filter(Boolean).join(' · ');
+      else if (ua) el.textContent = ua.split(/[\s/]/)[0] || 'Tidak dikenal';
+    });
+</script>
 </body>
 </html>

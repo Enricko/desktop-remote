@@ -6,6 +6,9 @@ mod dxgi;
 pub mod platform;
 pub mod preview;
 pub mod tunnel;
+pub mod access;
+pub mod chat;
+pub mod sysaudio;
 
 use anyhow::Result;
 use config::AppConfig;
@@ -66,6 +69,10 @@ pub struct CoreState {
     pub rate_limiter: RateLimiter,
     /// Sinyal berhenti layanan remote: `true` = server & semua sesi remote harus ditutup
     pub stop_signal: tokio::sync::watch::Sender<bool>,
+    /// Chat & panggilan suara host <-> client
+    pub chat: chat::ChatHub,
+    /// Suara PC ke browser
+    pub sysaudio: sysaudio::SysAudio,
 }
 
 impl CoreState {
@@ -82,6 +89,8 @@ impl CoreState {
             db,
             rate_limiter: RateLimiter::default(),
             stop_signal: tokio::sync::watch::channel(false).0,
+            chat: chat::ChatHub::new(),
+            sysaudio: sysaudio::SysAudio::new(),
         }))
     }
 

@@ -74,6 +74,50 @@
     .toast a { color:var(--warn-link); font-weight:700; white-space:nowrap; }
     .toast button { background:none; border:none; color:var(--warn-fg); font-size:18px; cursor:pointer; }
     #mobile-kb { position:fixed; left:-1000px; top:0; width:10px; height:10px; opacity:0; }
+
+    /* ── Chat & panggilan suara ── */
+    .tb { position:relative; }
+    .badge { position:absolute; top:2px; right:2px; min-width:17px; height:17px; padding:0 5px; border-radius:9px; background:var(--danger); color:#fff; font-size:11px; font-weight:700; display:none; align-items:center; justify-content:center; }
+    .badge.on { display:inline-flex; }
+    .panel.chat { padding:0; width:min(380px, calc(100vw - 16px)); overflow:hidden; }
+    .panel.chat.open { display:flex; flex-direction:column; }
+    .chat-head { display:flex; align-items:center; gap:8px; padding:10px 10px 10px 14px; border-bottom:1px solid var(--border); }
+    .chat-head b { flex:1; font-size:14px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .icon-btn { display:inline-flex; align-items:center; gap:6px; height:34px; padding:0 12px; border:none; border-radius:9px; background:var(--ok); color:#fff; font-size:13px; font-weight:600; cursor:pointer; }
+    .icon-btn:disabled { opacity:.45; cursor:not-allowed; }
+    .icon-btn svg { width:16px; height:16px; }
+    .chat-list { flex:1; overflow-y:auto; padding:12px 14px; display:flex; flex-direction:column; gap:8px; min-height:220px; max-height:min(50vh, 420px); }
+    .msg { max-width:84%; padding:7px 11px; border-radius:12px; font-size:14px; line-height:1.4; white-space:pre-wrap; word-break:break-word; background:var(--btn); align-self:flex-start; user-select:text; -webkit-user-select:text; }
+    .msg.me { align-self:flex-end; background:var(--accent); color:#fff; }
+    .msg small { display:block; font-size:11px; opacity:.75; margin-bottom:2px; }
+    .chat-empty { color:var(--muted); font-size:13px; text-align:center; margin:auto; line-height:1.5; }
+    .chat-input { display:flex; gap:8px; padding:10px 12px; border-top:1px solid var(--border); align-items:flex-end; }
+    .chat-input textarea { flex:1; resize:none; height:38px; max-height:110px; border:1px solid var(--border); border-radius:10px; background:var(--panel2); color:var(--text); padding:8px 10px; font:inherit; font-size:14px; outline:none; user-select:text; -webkit-user-select:text; }
+    .chat-input textarea:focus { border-color:var(--accent); }
+    .chat-input button { height:38px; padding:0 14px; border:none; border-radius:10px; background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+    .chat-note { font-size:11px; color:var(--muted); padding:0 14px 10px; }
+    .msg-pop { position:fixed; right:16px; bottom:16px; z-index:26; max-width:min(320px, calc(100vw - 32px)); background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:10px 12px; box-shadow:0 12px 30px var(--shadow); font-size:13px; cursor:pointer; display:none; }
+    .msg-pop b { display:block; font-size:12px; color:var(--muted); margin-bottom:2px; }
+    .call-card { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); z-index:40; display:none; align-items:center; gap:12px; background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:10px 12px 10px 16px; box-shadow:0 18px 40px var(--shadow); max-width:calc(100vw - 24px); }
+    .call-card.on { display:flex; }
+    .call-card .ci { min-width:0; }
+    .call-card .ci b { display:block; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .call-card .ci span { font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
+    .call-card button { height:38px; padding:0 14px; border:none; border-radius:999px; font-weight:600; font-size:13px; cursor:pointer; color:#fff; white-space:nowrap; }
+    .call-card .accept { background:var(--ok); }
+    .call-card .reject, .call-card .hang { background:var(--danger); }
+    .call-card .mute { background:var(--btn); color:var(--text); border:1px solid var(--border); }
+    .call-card .mute.on { background:var(--danger); color:#fff; border-color:var(--danger); }
+    .call-dot { width:10px; height:10px; border-radius:50%; background:var(--ok); flex-shrink:0; }
+    .call-dot.talk { box-shadow:0 0 0 4px var(--ok-bg); }
+    @keyframes ring { 0%,100% { transform:rotate(0); } 20% { transform:rotate(-14deg); } 40% { transform:rotate(14deg); } 60% { transform:rotate(-8deg); } }
+    #btn-sound.pending::after { content:""; position:absolute; top:6px; right:6px; width:7px; height:7px; border-radius:50%; background:var(--warn-fg, #f59e0b); }
+    .view-only { display:inline-flex; align-items:center; gap:5px; height:24px; padding:0 9px; border-radius:999px; background:var(--warn-bg); color:var(--warn-fg); border:1px solid var(--warn-line); font-size:12px; font-weight:700; white-space:nowrap; }
+    .lock-banner { position:fixed; left:50%; top:64px; transform:translateX(-50%); z-index:24; width:max-content; max-width:min(560px, calc(100vw - 24px)); background:var(--warn-bg); color:var(--warn-fg); border:1px solid var(--warn-line); border-radius:12px; padding:10px 14px; font-size:13px; line-height:1.5; box-shadow:0 10px 30px var(--shadow); display:none; }
+    .lock-banner b { display:block; font-size:14px; margin-bottom:2px; }
+    .lock-banner { gap:10px; }
+    .lock-banner .lock-ico { width:20px; height:20px; flex:none; margin-top:1px; }
+    .call-card.ringing .call-dot { background:var(--warn); animation:ring 1s infinite; }
   </style>
 </head>
 <body>
@@ -83,14 +127,25 @@
   <div class="bar-wrap" id="bar-wrap">
     <div class="bar">
       <div class="name" title="{{ device_name }}"><span class="dot" id="dot"></span><span>{{ device_name }}</span></div>
+      {% if !can_control %}<span class="view-only" title="Akun Anda hanya bisa melihat layar. Minta admin mengubah hak akses untuk mengontrol."><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Hanya lihat</span></span>{% endif %}
       <div class="sep"></div>
       <button class="tb" data-panel="p-quality" title="Kualitas &amp; koneksi">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16"/></svg>
         <span class="lbl" id="q-label">Kualitas</span>
       </button>
-      <button class="tb" data-panel="p-keys" title="Keyboard &amp; pintasan">
+      <button class="tb" data-panel="p-keys" title="Keyboard &amp; pintasan"{% if !can_control %} hidden{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>
         <span class="lbl">Keyboard</span>
+      </button>
+      <button class="tb" data-panel="p-chat" id="btn-chat" title="Chat &amp; panggilan suara dengan PC">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span class="lbl">Chat</span>
+        <span class="badge" id="chat-badge"></span>
+      </button>
+      <button class="tb" id="btn-sound" title="Suara PC (video, musik, dll.)">
+        <svg id="ico-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>
+        <svg id="ico-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6M16 9l6 6"/></svg>
+        <span class="lbl" id="sound-label">Suara</span>
       </button>
       <button class="tb" id="btn-fs" title="Layar penuh">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
@@ -153,7 +208,7 @@
       {% if is_admin %}Pengaturan &amp; pengguna{% else %}Info akses{% endif %}
     </a>
     <button id="btn-theme" type="button">
-      <span class="ico" data-theme-label="icon">☾</span><span data-theme-label="text">Mode gelap</span>
+      <span class="ico" data-theme-label="icon"></span><span data-theme-label="text">Mode gelap</span>
     </button>
     <button id="btn-refresh">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>
@@ -170,6 +225,43 @@
         Keluar
       </button>
     </form>
+  </div>
+
+  <!-- Panel: chat -->
+  <div class="panel chat" id="p-chat" data-host="{{ device_name }}">
+    <div class="chat-head">
+      <b>Chat dengan {{ device_name }}</b>
+      <button class="icon-btn" id="btn-call" type="button" title="Panggilan suara">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>
+        Telepon
+      </button>
+    </div>
+    <div class="chat-list" id="chat-list"><div class="chat-empty" id="chat-empty">Belum ada pesan.<br />Pesan Anda akan muncul di aplikasi Desktop Remote di PC.</div></div>
+    <div class="chat-input">
+      <textarea id="chat-text" rows="1" maxlength="2000" placeholder="Tulis pesan..."></textarea>
+      <button id="chat-send" type="button">Kirim</button>
+    </div>
+    <div class="chat-note" id="call-note"></div>
+  </div>
+
+  <!-- Jendela Administrator / UAC di PC -->
+  <div class="lock-banner" id="lock-banner" role="status">
+    <svg class="lock-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+    <div><b id="lock-title"></b><span id="lock-text"></span></div>
+  </div>
+
+  <!-- Pesan baru (saat panel chat tertutup) -->
+  <div class="msg-pop" id="msg-pop"><b id="msg-pop-name"></b><span id="msg-pop-text"></span></div>
+
+  <!-- Panggilan suara -->
+  <div class="call-card" id="call-card">
+    <span class="call-dot" id="call-dot"></span>
+    <div class="ci"><b id="call-title"></b><span id="call-sub"></span></div>
+    <button class="accept" id="call-accept">Angkat</button>
+    <button class="reject" id="call-reject">Tolak</button>
+    <button class="mute" id="call-mute">Mic aktif</button>
+    <button class="mute" id="call-iso" title="Isolasi suara: hanya suara bicara yang terkirim, bising (kipas, keyboard, kendaraan) diredam">Isolasi aktif</button>
+    <button class="hang" id="call-hang">Akhiri</button>
   </div>
 
   <!-- Overlay status koneksi -->
@@ -190,6 +282,7 @@
   </div>
   {% endif %}
 
+  <script src="/assets/voice.js"></script>
   <textarea id="mobile-kb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
 
   <script>
@@ -276,7 +369,13 @@
       $('conn-overlay').style.display = 'flex';
     }
     function hideOverlay() { $('conn-overlay').style.display = 'none'; }
-    function sendEvent(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
+    const CAN_CONTROL = {{ can_control }};
+    const CONTROL_KINDS = new Set(['ack', 'force_keyframe', 'ping']);
+    function sendEvent(obj) {
+      // Akun "Hanya lihat": hanya pesan kontrol aliran yang dikirim (server juga menolak input)
+      if (!CAN_CONTROL && !CONTROL_KINDS.has(obj.kind)) return;
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+    }
 
     // Gambar 1 paket frame "LFT1", lalu kirim ACK agar server mengirim frame berikutnya
     async function renderPacket(buf, id) {
@@ -339,6 +438,22 @@
     document.addEventListener('fullscreenchange', fitCanvas);
     if (window.visualViewport) visualViewport.addEventListener('resize', fitCanvas);
 
+    // Windows mengunci tampilan/kontrol saat ada konfirmasi UAC atau jendela Administrator
+    function updateLockBanner(s) {
+      const b = $('lock-banner');
+      if (s.secure_desktop) {
+        $('lock-title').textContent = 'Menunggu konfirmasi Administrator (UAC) atau PC terkunci';
+        $('lock-text').textContent = 'Windows menyembunyikan layar ini dari aplikasi remote, jadi gambar berhenti sementara. Jawab konfirmasinya langsung di PC — remote lanjut otomatis setelah ditutup.';
+        b.style.display = 'flex';
+      } else if (s.admin_window) {
+        $('lock-title').textContent = 'Jendela Administrator tidak bisa dikontrol';
+        $('lock-text').textContent = `"${s.admin_window}" berjalan sebagai Administrator, jadi Windows memblokir mouse & keyboard dari jauh. Solusi: di aplikasi Desktop Remote di PC, buka Pengaturan → centang "Jalankan sebagai Administrator".`;
+        b.style.display = 'flex';
+      } else {
+        b.style.display = 'none';
+      }
+    }
+
     function updateStats(s) {
       const delay = s.delay_ms || 0;
       $('s-res').textContent = `${s.height}p · ${s.width}×${s.height}`;
@@ -352,6 +467,7 @@
       dot.title = `${title} · jeda ${delay} ms`;
       // Saat jeda tinggi tampilkan kursor lokal agar posisi mouse tetap jelas
       canvas.style.cursor = delay > 150 ? 'default' : 'none';
+      updateLockBanner(s);
     }
 
     function connect() {
@@ -496,15 +612,16 @@
     // Huruf/angka/simbol dikirim sebagai teks (ikut layout keyboard, termasuk tanda baca);
     // tombol khusus & kombinasi Ctrl/Alt/Win dikirim sebagai tombol.
     const isPrintable = (e) => e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey;
+    const typingLocal = (e) => e.target === kb || (e.target.closest && e.target.closest('.chat'));
     window.addEventListener('keydown', (e) => {
-      if (e.target === kb) return;
+      if (typingLocal(e)) return;
       e.preventDefault();
       if (isPrintable(e)) { sendEvent({ kind: 'text_input', text: e.key }); return; }
       held.add(e.key);
       sendEvent({ kind: 'key_down', key: e.key });
     });
     window.addEventListener('keyup', (e) => {
-      if (e.target === kb) return;
+      if (typingLocal(e)) return;
       e.preventDefault();
       if (held.delete(e.key)) sendEvent({ kind: 'key_up', key: e.key });
     });
@@ -536,6 +653,293 @@
     showOverlay('Menghubungkan...', 'Menyiapkan layar {{ device_name }}.');
     showBar();
     connect();
+
+    // ── Chat & panggilan suara ──
+    const HOST = $('p-chat').dataset.host || 'PC';
+    const chatList = $('chat-list'), chatText = $('chat-text'), badge = $('chat-badge');
+    let chatWs = null, chatRetry = 0, unread = 0, me = '', popTimer = null;
+    let callState = 'idle', myCall = false, callStart = 0, callTimer = null, voice = null;
+    const fmtTime = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    function chatSend(obj) {
+      if (!chatWs || chatWs.readyState !== WebSocket.OPEN) return false;
+      // Audio (ArrayBuffer) dikirim apa adanya sebagai pesan biner; selain itu JSON
+      chatWs.send(typeof obj === 'string' || obj instanceof ArrayBuffer ? obj : JSON.stringify(obj));
+      return true;
+    }
+    function chatOpen() { return $('p-chat').classList.contains('open'); }
+    function setUnread(n) { unread = n; badge.textContent = n > 9 ? '9+' : String(n); badge.classList.toggle('on', n > 0); }
+
+    function addMsg(m, quiet) {
+      const empty = $('chat-empty'); if (empty) empty.remove();
+      const el = document.createElement('div');
+      el.className = 'msg' + (m.from_host ? '' : (m.name === me ? ' me' : ''));
+      const who = document.createElement('small');
+      who.textContent = (m.from_host ? m.name + ' (PC)' : m.name === me ? 'Anda' : m.name) + ' · ' + fmtTime(m.ts);
+      el.appendChild(who);
+      el.appendChild(document.createTextNode(m.text));
+      chatList.appendChild(el);
+      chatList.scrollTop = chatList.scrollHeight;
+      if (!quiet && m.name !== me && !chatOpen()) {
+        setUnread(unread + 1);
+        $('msg-pop-name').textContent = m.from_host ? m.name + ' (PC)' : m.name;
+        $('msg-pop-text').textContent = m.text.length > 140 ? m.text.slice(0, 140) + '…' : m.text;
+        $('msg-pop').style.display = 'block';
+        clearTimeout(popTimer); popTimer = setTimeout(() => { $('msg-pop').style.display = 'none'; }, 5000);
+        showBar();
+      }
+    }
+    function sendChat() {
+      const t = chatText.value.trim();
+      if (!t) return;
+      if (chatSend({ type: 'chat', text: t })) { chatText.value = ''; chatText.style.height = ''; }
+    }
+    $('chat-send').addEventListener('click', sendChat);
+    chatText.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); }
+    });
+    chatText.addEventListener('input', () => { chatText.style.height = 'auto'; chatText.style.height = Math.min(110, chatText.scrollHeight) + 'px'; });
+    $('btn-chat').addEventListener('click', () => {
+      setUnread(0); $('msg-pop').style.display = 'none';
+      setTimeout(() => { if (chatOpen()) { chatList.scrollTop = chatList.scrollHeight; if (matchMedia('(pointer:fine)').matches) chatText.focus(); } }, 0);
+    });
+    $('msg-pop').addEventListener('click', () => { $('msg-pop').style.display = 'none'; showBar(); $('btn-chat').click(); });
+
+    // Panggilan
+    const voiceOk = window.DRVoice && DRVoice.supported();
+    if (!voiceOk) {
+      $('btn-call').disabled = true;
+      $('call-note').textContent = 'Panggilan suara butuh koneksi HTTPS (misalnya lewat Cloudflare Tunnel). Chat teks tetap bisa dipakai.';
+    }
+    function callUi() {
+      const card = $('call-card');
+      const ringingIn = callState === 'ringing_from_host';
+      const ringingOut = callState === 'ringing_from_client' && myCall;
+      const active = callState === 'active' && myCall;
+      card.classList.toggle('on', ringingIn || ringingOut || active);
+      card.classList.toggle('ringing', ringingIn || ringingOut);
+      $('call-accept').style.display = ringingIn ? '' : 'none';
+      $('call-reject').style.display = ringingIn ? '' : 'none';
+      $('call-mute').style.display = active ? '' : 'none';
+      $('call-iso').style.display = ringingOut || active ? '' : 'none';
+      $('call-hang').style.display = ringingOut || active ? '' : 'none';
+      $('call-hang').textContent = ringingOut ? 'Batal' : 'Akhiri';
+      $('call-title').textContent = ringingIn ? HOST + ' memanggil...' : ringingOut ? 'Memanggil ' + HOST + '...' : 'Panggilan dengan ' + HOST;
+      if (!active) $('call-sub').textContent = ringingIn ? 'Panggilan suara masuk' : ringingOut ? 'Menunggu diangkat di PC' : '';
+      $('btn-call').disabled = !voiceOk || callState !== 'idle';
+      if (active) showBar();
+    }
+    function stopVoice() {
+      clearInterval(callTimer); callTimer = null;
+      if (voice) { voice.stop(); voice = null; }
+      $('call-mute').classList.remove('on'); $('call-mute').textContent = 'Mic aktif';
+      $('call-dot').classList.remove('talk');
+    }
+    async function ensureVoice() {
+      if (voice) return true;
+      voice = new DRVoice((buf) => chatSend(buf));
+      voice.onLevel = (lv) => $('call-dot').classList.toggle('talk', lv > 0.06);
+      try { await voice.prepare(); return true; }
+      catch (e) {
+        voice = null;
+        alert('Mikrofon tidak bisa dipakai: ' + (e && e.message ? e.message : e) + '\n\nIzinkan akses mikrofon untuk situs ini di pengaturan browser.');
+        return false;
+      }
+    }
+    function startTalking() {
+      if (!voice) return;
+      voice.start();
+      callStart = Date.now();
+      clearInterval(callTimer);
+      callTimer = setInterval(() => {
+        const s = Math.floor((Date.now() - callStart) / 1000);
+        $('call-sub').textContent = 'Berlangsung · ' + String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+      }, 500);
+    }
+    $('btn-call').addEventListener('click', async () => {
+      if (callState !== 'idle' || !(await ensureVoice())) return;
+      myCall = true;
+      if (!chatSend({ type: 'call', action: 'ring' })) { myCall = false; stopVoice(); }
+      closePanels();
+    });
+    $('call-accept').addEventListener('click', async () => {
+      if (!(await ensureVoice())) { chatSend({ type: 'call', action: 'decline' }); return; }
+      myCall = true;
+      chatSend({ type: 'call', action: 'accept' });
+    });
+    $('call-reject').addEventListener('click', () => chatSend({ type: 'call', action: 'decline' }));
+    $('call-hang').addEventListener('click', () => { chatSend({ type: 'call', action: 'end' }); });
+    $('call-mute').addEventListener('click', () => {
+      if (!voice) return;
+      voice.setMuted(!voice.muted);
+      $('call-mute').classList.toggle('on', voice.muted);
+      $('call-mute').textContent = voice.muted ? 'Mic mati' : 'Mic aktif';
+    });
+
+    // HP/iPhone menahan audio sampai layar disentuh: aktifkan lagi pada sentuhan berikutnya
+    ['pointerdown', 'touchend', 'keydown'].forEach((ev) => window.addEventListener(ev, () => {
+      if (voice && voice.needsGesture) voice.resume();
+    }, { capture: true, passive: true }));
+
+    function isoUi() {
+      const on = voice ? voice.isolation : DRVoice.isolationPref();
+      $('call-iso').textContent = on ? 'Isolasi aktif' : 'Isolasi mati';
+      $('call-iso').classList.toggle('on', !on);
+    }
+    $('call-iso').addEventListener('click', () => {
+      const on = !(voice ? voice.isolation : DRVoice.isolationPref());
+      if (voice) voice.setIsolation(on); else localStorage.setItem('dr-voice-iso', on ? '1' : '0');
+      isoUi();
+    });
+    isoUi();
+
+    function onCall(m) {
+      const prev = callState;
+      callState = m.state;
+      if (m.action === 'accept' && m.state === 'active' && myCall) startTalking();
+      if (m.action === 'busy' && myCall && prev === 'idle') { myCall = false; stopVoice(); }
+      if (m.state === 'idle') {
+        if (myCall && m.action === 'decline' && m.from_host) $('call-note').textContent = 'Panggilan ditolak di PC.';
+        myCall = false; stopVoice();
+      }
+      callUi();
+    }
+
+    // ───── Suara PC (WASAPI loopback, IMA-ADPCM 32 kHz stereo) ─────
+    const pcSound = (() => {
+      const STEP = [7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
+      const IDX = [-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8];
+      let on = localStorage.getItem('dr-pc-sound') !== '0';
+      let ctx = null, gain = null, ws = null, retry = null, next = 0, rate = 32000, paused = false;
+
+      function decode(buf) {
+        const v = new DataView(buf);
+        const ch = v.getUint8(0), n = v.getUint16(2, true);
+        let off = 4;
+        const out = [];
+        for (let c = 0; c < ch; c++) {
+          let pred = v.getInt16(off, true), index = v.getUint8(off + 2);
+          off += 4;
+          const s = new Float32Array(n);
+          for (let i = 0; i < n; i++) {
+            const b = v.getUint8(off + (i >> 1));
+            const code = i & 1 ? b >> 4 : b & 15;
+            const step = STEP[index];
+            let d = step >> 3;
+            if (code & 4) d += step;
+            if (code & 2) d += step >> 1;
+            if (code & 1) d += step >> 2;
+            pred = code & 8 ? pred - d : pred + d;
+            if (pred > 32767) pred = 32767; else if (pred < -32768) pred = -32768;
+            index += IDX[code];
+            if (index < 0) index = 0; else if (index > 88) index = 88;
+            s[i] = pred / 32768;
+          }
+          off += (n + 1) >> 1;
+          out.push(s);
+        }
+        return out;
+      }
+
+      function play(buf) {
+        if (!ctx || ctx.state !== 'running') return;
+        const chs = decode(buf);
+        const n = chs[0].length;
+        const ab = ctx.createBuffer(chs.length, n, rate);
+        chs.forEach((d, i) => ab.copyToChannel(d, i));
+        const now = ctx.currentTime;
+        if (next < now + 0.02) next = now + 0.12;   // kosong/tersendat: isi buffer 120 ms dulu
+        else if (next > now + 0.5) return;           // tertinggal jauh: buang agar suara tetap sinkron
+        const src = ctx.createBufferSource();
+        src.buffer = ab;
+        src.connect(gain);
+        src.start(next);
+        next += n / rate;
+      }
+
+      function connect() {
+        if (!on || ws) return;
+        ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/audio');
+        ws.binaryType = 'arraybuffer';
+        ws.onmessage = (e) => {
+          if (typeof e.data === 'string') {
+            const m = JSON.parse(e.data);
+            if (m.type === 'hello') rate = m.rate;
+            if (m.type === 'paused') { paused = m.paused; render(); }
+            return;
+          }
+          play(e.data);
+        };
+        ws.onclose = () => { ws = null; if (on) retry = setTimeout(connect, 3000); };
+      }
+
+      // Browser hanya mengizinkan suara setelah layar disentuh / diklik
+      function unlock() {
+        if (!on) return;
+        if (!ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          ctx = new AC({ latencyHint: 'playback' });
+          gain = ctx.createGain();
+          gain.connect(ctx.destination);
+          ctx.onstatechange = render;
+        }
+        if (ctx.state !== 'running') ctx.resume().then(render, () => {});
+      }
+
+      function setOn(v) {
+        on = v;
+        localStorage.setItem('dr-pc-sound', on ? '1' : '0');
+        if (on) { unlock(); connect(); }
+        else { clearTimeout(retry); if (ws) ws.close(); ws = null; if (ctx) ctx.suspend(); }
+        render();
+      }
+
+      function render() {
+        const waiting = on && (!ctx || ctx.state !== 'running');
+        $('ico-sound-on').style.display = on ? '' : 'none';
+        $('ico-sound-off').style.display = on ? 'none' : '';
+        $('sound-label').textContent = !on ? 'Senyap' : 'Suara';
+        $('btn-sound').classList.toggle('pending', waiting || paused);
+        $('btn-sound').title = !on ? 'Suara PC mati — klik untuk menyalakan'
+          : paused ? 'Suara PC dijeda selama panggilan suara agar tidak bergema'
+          : waiting ? 'Ketuk layar sekali agar browser mengizinkan suara'
+          : 'Suara PC menyala — klik untuk membisukan';
+      }
+
+      ['pointerdown', 'keydown', 'touchend'].forEach((ev) => window.addEventListener(ev, unlock, { capture: true, passive: true }));
+      $('btn-sound').addEventListener('click', (e) => { e.stopPropagation(); setOn(!on); });
+      render();
+      connect();
+      return { setOn };
+    })();
+
+    function chatConnect() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const sock = new WebSocket(`${proto}//${location.host}/ws/chat`);
+      sock.binaryType = 'arraybuffer';
+      chatWs = sock;
+      sock.onopen = () => { chatRetry = 0; };
+      sock.onmessage = (ev) => {
+        if (typeof ev.data !== 'string') { if (voice) voice.receive(ev.data); return; }
+        let m; try { m = JSON.parse(ev.data); } catch (_) { return; }
+        if (m.type === 'init') {
+          me = m.me;
+          chatList.querySelectorAll('.msg').forEach((x) => x.remove());
+          (m.history || []).forEach((x) => addMsg(x, true));
+          callState = m.call; myCall = false; callUi();
+        } else if (m.type === 'chat') addMsg(m.msg, false);
+        else if (m.type === 'call') onCall(m);
+      };
+      sock.onclose = () => {
+        if (chatWs !== sock) return;
+        chatWs = null;
+        if (myCall) { myCall = false; stopVoice(); }
+        callState = 'idle'; callUi();
+        setTimeout(chatConnect, Math.min(10000, 1000 * 2 ** Math.min(chatRetry++, 3)));
+      };
+    }
+    callUi();
+    chatConnect();
   </script>
 </body>
 </html>

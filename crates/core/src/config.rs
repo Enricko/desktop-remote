@@ -50,12 +50,22 @@ pub struct AppConfig {
     /// Tunnel dibuat lewat "Login dengan Cloudflare" (cloudflared perlu diberi tahu alamat web lokal)
     #[serde(default)]
     pub cloudflare_login: bool,
+    /// Jalankan aplikasi sebagai Administrator (agar jendela Administrator bisa dikontrol dari jauh)
+    #[serde(default)]
+    pub run_as_admin: bool,
+    /// Nilai UAC (ConsentPromptBehaviorAdmin) sebelum "Selalu izinkan Administrator" dinyalakan
+    #[serde(default = "default_uac_restore")]
+    pub uac_restore: u32,
     /// Alamat yang sudah didaftarkan ke tunnel lewat login (untuk mendeteksi alamat yang diganti)
     #[serde(default)]
     pub cloudflare_route: String,
     /// Versi aplikasi desktop yang terakhir dibuka (untuk menampilkan "Yang baru" setelah update)
     #[serde(default)]
     pub last_version: String,
+}
+
+fn default_uac_restore() -> u32 {
+    5 // bawaan Windows: tanya persetujuan untuk program non-Windows
 }
 
 fn default_theme() -> String {
@@ -91,6 +101,8 @@ impl Default for AppConfig {
             start_service_on_launch: true,
             theme: default_theme(),
             cloudflare_login: false,
+            run_as_admin: false,
+            uac_restore: default_uac_restore(),
             cloudflare_route: String::new(),
             last_version: String::new(),
         }

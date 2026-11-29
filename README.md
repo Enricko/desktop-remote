@@ -1,27 +1,41 @@
 # Desktop Remote
 
-Aplikasi **Remote Desktop Host Windows 100% Rust** dalam **1 file `.exe` portable tunggal** (`DesktopRemote.exe`) — tanpa dependency WebView2, tanpa `.dll` tambahan, dan sudah menanam `cloudflared` di dalamnya.
+Kendalikan PC Windows dari HP, laptop, atau browser mana pun. Cukup **1 file `DesktopRemote.exe`** — tanpa instalasi, tanpa WebView2, tanpa `.dll` tambahan.
 
-## Fitur Utama
+## Fitur
 
-- **Single Portable `.exe`:** GUI Native Win32 (resizable + System Tray), Axum Web Portal, dan `cloudflared` tertanam langsung di dalam 1 binary.
-- **2 Jalur Akses Sekaligus:**
-  - **Web Browser Remote (`/remote`):** Streaming protokol `LFT1` (persistent GDI `DIBSection`, dirty-tile delta 128×128 px, parallel multi-core JPEG encoding via `rayon` + `jpeg-encoder`, `<canvas>` + `createImageBitmap`, kursor overlay, dan kontrol mouse/keyboard penuh).
-  - **Windows RDP Native (`:3389`):** 1-klik aktifkan Windows RDP + aturan Firewall (`3389` & `8787`), serta generator file `.rdp` siap klik.
-- **Deteksi Otomatis Jaringan:** Menampilkan alamat akses untuk **IP Private LAN (jaringan sama)**, **Tailscale VPN (`100.64.0.0/10`)**, dan **Domain / Cloudflare Tunnel**.
-- **Manajemen User & Keamanan:** Multi-user dengan password Argon2id, daftar perangkat yang sedang aktif (bisa di-Kick), Audit Log lengkap, rate-limiter anti brute-force, Startup Windows otomatis, dan Anti-Sleep.
+- **Remote lewat browser** — buka alamat PC, login, dan layar langsung tampil. Mouse, keyboard, layar sentuh (HP/tablet), pintasan keyboard (Alt+Tab, Task Manager, Win, dll.), dan mode layar penuh.
+- **Lancar di PC spek rendah & internet tidak stabil**
+  - Capture layar lewat GPU (DXGI Desktop Duplication), otomatis pindah ke GDI jika GPU tidak tersedia.
+  - Kualitas & resolusi menyesuaikan kecepatan internet secara otomatis (mode *Otomatis*, *Hemat data*, *Seimbang*, *Tajam*).
+  - Hanya bagian layar yang berubah yang dikirim; frame penuh di-encode paralel di semua core CPU.
+  - Kontrol aliran berbasis ACK: frame lama tidak menumpuk, jeda tidak makin lama saat internet lambat.
+  - Sambung ulang otomatis saat koneksi putus.
+- **Remote Desktop Windows (RDP)** — aktifkan RDP & firewall dalam 1 klik dan unduh file `.rdp` siap pakai.
+- **Akses dari mana saja** — jaringan lokal (LAN), Tailscale VPN, domain publik, atau Cloudflare Tunnel (`cloudflared` sudah tertanam di dalam `.exe`).
+- **Aman** — multi-akun dengan password Argon2id, daftar perangkat yang sedang terhubung (bisa diputus), riwayat aktivitas, dan pembatas percobaan login.
+- **Aplikasi desktop sederhana** — tombol Mulai/Hentikan Remote, berjalan di System Tray, opsi jalan otomatis saat Windows menyala, cegah PC tidur, dan **update otomatis** dari GitHub Releases.
 
-## Cara Pakai Cepat (Windows)
+## Cara Pakai
 
-1. Unduh **`DesktopRemote.exe`** dari halaman [Releases](https://github.com/Enricko/desktop-remote/releases).
-2. Klik kanan → **Run as administrator** (sekali saja saat pertama kali untuk mengaktifkan Windows RDP & Firewall).
-3. Klik **"Aktifkan Windows RDP"** di dalam aplikasi agar port RDP `3389` dan Web Remote `8787` diizinkan di Windows Firewall.
-4. Buka Web Dashboard di `http://127.0.0.1:8787` (atau lewat IP LAN / Tailscale / Cloudflare Tunnel yang tampil di aplikasi).
-   - Login default: **`admin`** / **`admin123`** *(segera ganti password di menu Users)*.
+1. Unduh **`DesktopRemote.exe`** dari halaman [Releases](https://github.com/Enricko/desktop-remote/releases) lalu jalankan.
+2. Klik **▶ Mulai Remote** (aktif otomatis secara default).
+3. Di HP / laptop lain, buka alamat yang tampil di aplikasi (misalnya `http://192.168.1.10:8787`), lalu login.
+   - Login pertama: **`admin`** / **`admin123`** — segera ganti lewat menu ☰ → *Pengaturan & pengguna*.
+4. Setelah login, layar PC langsung tampil. Halaman **Pengaturan** (`/dashboard`) bersifat opsional untuk mengatur jaringan, akun, dan melihat riwayat.
 
-## Build dari Source (Real PC Windows)
+> Untuk mengaktifkan Remote Desktop Windows (RDP) & aturan firewall, jalankan aplikasi sebagai Administrator sekali lalu klik **Aktifkan RDP**.
 
-Pastikan [Rust (`rustup`)](https://rustup.rs) sudah terpasang di Windows:
+### Tips koneksi lambat
+
+Buka menu **Kualitas** di toolbar atas:
+- **Otomatis** (disarankan) — menyesuaikan sendiri.
+- **Hemat data** — untuk internet lambat / kuota terbatas.
+- Turunkan FPS ke **15** jika internet sangat terbatas.
+
+## Build dari Source
+
+Butuh [Rust](https://rustup.rs) di Windows:
 
 ```powershell
 git clone https://github.com/Enricko/desktop-remote.git
@@ -29,18 +43,37 @@ cd desktop-remote
 cargo build --release -p desktop-remote
 ```
 
-Hasil single `.exe` akan berada di:
-```text
-target\release\DesktopRemote.exe
+Hasilnya: `target\release\DesktopRemote.exe`
+
+Ukur performa capture & encode di PC Anda:
+
+```powershell
+cargo run --release -p desktop-remote-core --example bench_capture
 ```
 
-## Struktur Workspace
+## Rilis Versi Baru
 
-- `crates/core` — Konfigurasi, SQLite + Argon2id, Audit Log, deteksi IP LAN & Tailscale, tunnel manager (`cloudflared` embedded), dan engine capture `LFT1` + input injection Win32.
-- `crates/server` — Web Portal Axum, WebSocket remote (`/ws/rdp`), QR code preview, dan generator file `.rdp`.
-- `crates/desktop` — Aplikasi Desktop Native Win32 (`DesktopRemote.exe`) dengan System Tray & layout responsif.
+Naikkan `version` di `Cargo.toml`, lalu push tag:
 
-## Rencana Pengembangan di Real PC
+```powershell
+git tag v0.x.y
+git push origin v0.x.y
+```
 
-- Menambahkan **DXGI Desktop Duplication API** + **WebRTC / H.264 Hardware Encoding (NVENC / AMF / QuickSync)** untuk streaming 60 FPS ultra-low-latency di GPU asli.
-- Integrasi clipboard sync dua arah dan transfer file lewat Web Remote.
+GitHub Actions akan mem-build `DesktopRemote.exe` dan membuat Release. Aplikasi yang sudah terpasang akan mendeteksi versi baru secara otomatis.
+
+## Struktur Proyek
+
+- `crates/core` — konfigurasi, database SQLite + Argon2id, riwayat aktivitas, deteksi jaringan, Cloudflare Tunnel, capture layar (DXGI/GDI) & input mouse/keyboard.
+- `crates/server` — web server Axum, halaman remote/login/pengaturan, streaming WebSocket adaptif (`/ws/rdp`), generator file `.rdp`.
+- `crates/desktop` — aplikasi Windows native (`DesktopRemote.exe`) dengan System Tray & update otomatis.
+
+## Data & Log
+
+- Data: `%LOCALAPPDATA%\DesktopRemote\data`
+- Log: `%LOCALAPPDATA%\DesktopRemote\data\logs\desktop-remote.log`
+
+## Rencana
+
+- Encoding video H.264 (NVENC / AMF / QuickSync) agar tetap mulus di internet lambat.
+- Sinkronisasi clipboard dua arah & transfer file.

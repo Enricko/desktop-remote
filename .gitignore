@@ -1,0 +1,18 @@
+# Build outputs
+/target/
+**/target/
+/dist-windows/
+
+# Local runtime data & databases
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.rdp
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

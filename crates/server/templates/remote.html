@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Web Remote — {{ device_name }}</title>
+  <style>
+    * { box-sizing:border-box; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    body { margin:0; background:#020617; color:#f8fafc; height:100vh; display:flex; flex-direction:column; overflow:hidden; user-select:none; }
+    .topbar { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 14px; background:#0f172a; border-bottom:1px solid #1e293b; font-size:13px; flex-wrap:wrap; }
+    .group { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .pill { padding:4px 10px; border-radius:999px; font-size:12px; background:#1e293b; color:#93c5fd; font-variant-numeric:tabular-nums; }
+    .pill.ok { background:rgba(34,197,94,.2); color:#86efac; }
+    .pill.err { background:rgba(239,68,68,.2); color:#fca5a5; }
+    .btn, select { padding:5px 10px; border-radius:8px; border:1px solid #334155; background:#1e293b; color:#fff; text-decoration:none; font-size:12px; font-weight:600; cursor:pointer; }
+    .btn:hover { background:#334155; }
+    .stage { flex:1; display:flex; align-items:center; justify-content:center; padding:4px; overflow:hidden; position:relative; background:#000; }
+    #remote-canvas { max-width:100%; max-height:100%; width:auto; height:auto; object-fit:contain; cursor:none; border:1px solid #1e293b; background:#020617; display:block; outline:none; image-rendering:auto; }
+    .sim-overlay { position:absolute; inset:18px; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+    .sim-card { max-width:540px; background:rgba(15,23,42,.92); border:1px solid #334155; border-radius:12px; padding:18px; pointer-events:auto; }
+    .sim-card h2 { margin:0 0 8px; font-size:16px; }
+    .sim-card p { margin:0 0 10px; font-size:13px; color:#cbd5e1; line-height:1.5; }
+    .logbox { background:#020617; border:1px solid #1e293b; border-radius:8px; padding:8px; height:130px; overflow:auto; font-family:ui-monospace, monospace; font-size:12px; color:#7dd3fc; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="group">
+      <a class="btn" href="/">← Dashboard</a>
+      <strong>{{ device_name }}</strong>
+      <span id="ws-status" class="pill">Menghubungkan...</span>
+      <span id="perf-info" class="pill">0 FPS · 0 KB/s</span>
+      <span class="pill">User: {{ username }}</span>
+    </div>
+    <div class="group">
+      <label style="font-size:12px;color:#94a3b8;">Target FPS:
+        <select id="fps-select" onchange="reconnect()">
+          <option value="30">30 FPS</option>
+          <option value="45" selected>45 FPS</option>
+          <option value="60">60 FPS</option>
+        </select>
+      </label>
+      <label style="font-size:12px;color:#94a3b8;">Kualitas:
+        <select id="q-select" onchange="reconnect()">
+          <option value="52">Ultra Cepat (52%)</option>
+          <option value="68" selected>Seimbang (68%)</option>
+          <option value="82">Tajam (82%)</option>
+        </select>
+      </label>
+      <button class="btn" onclick="forceKeyframe()">↻ Refresh Layar</button>
+      <a class="btn" href="/api/download-rdp">⬇️ RDP Native</a>
+      <button class="btn" onclick="document.documentElement.requestFullscreen()">⛶ Fullscreen</button>
+    </div>
+  </div>
+
+  <div class="stage" id="stage">
+    <canvas id="remote-canvas" tabindex="0"></canvas>
+    <div class="sim-overlay" id="sim-overlay" style="display:none;">
+      <div class="sim-card">
+        <h2>🖥️ Mode Simulasi Linux</h2>
+        <p>Server sedang berjalan di Linux. Jalankan <code>LufriaRemoteHost.exe</code> di Windows untuk streaming 30–60 FPS asli.</p>
+        <div class="logbox" id="logbox">Menghubungkan...</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('remote-canvas');
+    const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    const statusEl = document.getElementById('ws-status');
+    const perfEl = document.getElementById('perf-info');
+    const simOverlay = document.getElementById('sim-overlay');
+    const logEl = document.getElementById('logbox');
+    const fpsSel = document.getElementById('fps-select');
+    const qSel = document.getElementById('q-select');
+
+    let ws = null;
+    let lastMoveSent = 0;
+    let framesThisSec = 0;
+    let bytesThisSec = 0;
+    let screenW = 1280;
+    let screenH = 720;
+
+    setInterval(() => {
+      const kbps = Math.round(bytesThisSec / 1024);
+      perfEl.textContent = `${screenW}×${screenH} · ${framesThisSec} FPS · ${kbps} KB/s`;
+      framesThisSec = 0;
+      bytesThisSec = 0;
+    }, 1000);
+
+    function addLog(text) {
+      const d = document.createElement('div');
+      d.textContent = '[' + new Date().toLocaleTimeString() + '] ' + text;
+      logEl.appendChild(d);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    async function renderLft1Packet(buf) {
+      bytesThisSec += buf.byteLength;
+      if (buf.byteLength < 16) return;
+      const view = new DataView(buf);
+      // Cek magic "LFT1"
+      if (
+        view.getUint8(0) !== 0x4c ||
+        view.getUint8(1) !== 0x46 ||
+        view.getUint8(2) !== 0x54 ||
+        view.getUint8(3) !== 0x31
+      ) {
+        return;
+      }
+
+      const w = view.getUint16(8, true);
+      const h = view.getUint16(10, true);
+      const tileCount = view.getUint16(12, true);
+
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+        screenW = w;
+        screenH = h;
+      }
+
+      let off = 16;
+      const decodeJobs = [];
+      for (let i = 0; i < tileCount; i++) {
+        if (off + 12 > buf.byteLength) break;
+        const x = view.getUint16(off, true);
+        const y = view.getUint16(off + 2, true);
+        const tw = view.getUint16(off + 4, true);
+        const th = view.getUint16(off + 6, true);
+        const len = view.getUint32(off + 8, true);
+        off += 12;
+        if (off + len > buf.byteLength) break;
+        const blob = new Blob([new Uint8Array(buf, off, len)], { type: 'image/jpeg' });
+        off += len;
+        decodeJobs.push(createImageBitmap(blob).then((bmp) => ({ x, y, tw, th, bmp })));
+      }
+
+      const decoded = await Promise.all(decodeJobs);
+      for (const t of decoded) {
+        ctx.drawImage(t.bmp, t.x, t.y, t.tw, t.th);
+        t.bmp.close();
+      }
+      framesThisSec++;
+    }
+
+    function connect() {
+      if (ws) { ws.close(); ws = null; }
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${proto}//${location.host}/ws/rdp?fps=${fpsSel.value}&quality=${qSel.value}`;
+      ws = new WebSocket(url);
+      ws.binaryType = 'arraybuffer';
+
+      statusEl.textContent = 'Menghubungkan...';
+      statusEl.className = 'pill';
+
+      ws.onopen = () => {
+        statusEl.textContent = '● Live 60FPS Engine';
+        statusEl.className = 'pill ok';
+        canvas.focus();
+      };
+
+      ws.onmessage = (ev) => {
+        if (typeof ev.data === 'string') {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'screen_info') {
+              screenW = msg.width;
+              screenH = msg.height;
+              canvas.width = screenW;
+              canvas.height = screenH;
+              simOverlay.style.display = msg.real_capture ? 'none' : 'flex';
+            } else if (msg.type === 'status') {
+              addLog(msg.message);
+            }
+          } catch (_) {}
+          return;
+        }
+        renderLft1Packet(ev.data);
+      };
+
+      ws.onclose = () => {
+        statusEl.textContent = '○ Terputus';
+        statusEl.className = 'pill err';
+      };
+    }
+
+    function reconnect() { connect(); }
+    function forceKeyframe() { sendEvent({ kind: 'force_keyframe' }); }
+
+    function sendEvent(obj) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(obj));
+      }
+    }
+
+    function getRatio(e) {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      return {
+        x_ratio: Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)),
+        y_ratio: Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)),
+      };
+    }
+
+    function btnName(b) {
+      if (b === 2) return 'right';
+      if (b === 1) return 'middle';
+      return 'left';
+    }
+
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    canvas.addEventListener('mousemove', (e) => {
+      const now = performance.now();
+      if (now - lastMoveSent < 14) return; // ~70Hz mouse tracking
+      lastMoveSent = now;
+      const r = getRatio(e);
+      if (r) sendEvent({ kind: 'mouse_move', ...r });
+    });
+
+    canvas.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      canvas.focus();
+      const r = getRatio(e);
+      if (r) sendEvent({ kind: 'mouse_down', ...r, button: btnName(e.button) });
+    });
+
+    canvas.addEventListener('mouseup', (e) => {
+      e.preventDefault();
+      const r = getRatio(e);
+      if (r) sendEvent({ kind: 'mouse_up', ...r, button: btnName(e.button) });
+    });
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      sendEvent({ kind: 'mouse_wheel', delta_y: Math.round(e.deltaY) });
+    }, { passive: false });
+
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+      e.preventDefault();
+      sendEvent({ kind: 'key_down', key: e.key });
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+      e.preventDefault();
+      sendEvent({ kind: 'key_up', key: e.key });
+    });
+
+    connect();
+  </script>
+</body>
+</html>

@@ -11,7 +11,8 @@
     * { box-sizing:border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
     html, body { margin:0; height:100%; background:#000; color:var(--text); overflow:hidden; user-select:none; -webkit-user-select:none; }
     .stage { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; }
-    #remote-canvas { max-width:100%; max-height:100%; display:block; outline:none; touch-action:none; cursor:none; }
+    /* Ukuran tampil diatur JS (fitCanvas): selalu memenuhi layar walau resolusi stream turun */
+    #remote-canvas { display:block; outline:none; touch-action:none; cursor:none; image-rendering:auto; }
 
     /* ── Toolbar melayang ── */
     .bar-wrap { position:fixed; top:0; left:50%; transform:translateX(-50%); z-index:20; display:flex; flex-direction:column; align-items:center; transition:transform .2s ease; max-width:calc(100vw - 16px); }
@@ -299,7 +300,7 @@
         }
         const tiles = await Promise.all(jobs);
         if (id !== connId) { tiles.forEach((t) => t.bmp.close()); return; }
-        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+        if (canvas.width !== w || canvas.height !== h) resizeCanvas(w, h);
         for (const t of tiles) { ctx.drawImage(t.bmp, t.x, t.y, t.tw, t.th); t.bmp.close(); }
         if ($('conn-overlay').style.display !== 'none') { hideOverlay(); showBar(); }
       } finally {
@@ -307,9 +308,40 @@
       }
     }
 
+    // Resolusi stream bisa turun saat koneksi lambat (seperti YouTube 1080p -> 720p -> 480p),
+    // tapi ukuran tampilnya tetap penuh: gambar hanya sedikit lebih buram, bukan mengecil.
+    function fitCanvas() {
+      if (!canvas.width || !canvas.height) return;
+      const stage = canvas.parentElement;
+      const sw = stage.clientWidth, sh = stage.clientHeight;
+      const ratio = canvas.width / canvas.height;
+      let dw = sw, dh = sw / ratio;
+      if (dh > sh) { dh = sh; dw = sh * ratio; }
+      canvas.style.width = Math.floor(dw) + 'px';
+      canvas.style.height = Math.floor(dh) + 'px';
+    }
+
+    function resizeCanvas(w, h) {
+      // Simpan gambar lama (diperbesar/diperkecil) agar tidak berkedip hitam saat ganti resolusi
+      let keep = null;
+      if (canvas.width && canvas.height) {
+        keep = document.createElement('canvas');
+        keep.width = canvas.width; keep.height = canvas.height;
+        keep.getContext('2d').drawImage(canvas, 0, 0);
+      }
+      canvas.width = w; canvas.height = h;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      if (keep) ctx.drawImage(keep, 0, 0, w, h);
+      fitCanvas();
+    }
+    window.addEventListener('resize', fitCanvas);
+    document.addEventListener('fullscreenchange', fitCanvas);
+    if (window.visualViewport) visualViewport.addEventListener('resize', fitCanvas);
+
     function updateStats(s) {
       const delay = s.delay_ms || 0;
-      $('s-res').textContent = `${s.width}×${s.height}`;
+      $('s-res').textContent = `${s.height}p · ${s.width}×${s.height}`;
       $('s-fps').textContent = s.fps;
       $('s-delay').textContent = `${delay} ms`;
       $('s-data').textContent = s.kbps >= 1024 ? `${(s.kbps / 1024).toFixed(1)} MB/s` : `${s.kbps} KB/s`;

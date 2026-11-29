@@ -12,7 +12,8 @@ Kendalikan PC Windows dari HP, laptop, atau browser mana pun. Cukup **1 file `De
   - Kontrol aliran berbasis ACK: frame lama tidak menumpuk, jeda tidak makin lama saat internet lambat.
   - Sambung ulang otomatis saat koneksi putus.
 - **Remote Desktop Windows (RDP)** — aktifkan RDP & firewall dalam 1 klik dan unduh file `.rdp` siap pakai.
-- **Akses dari mana saja** — jaringan lokal (LAN), Tailscale VPN, domain publik, atau Cloudflare Tunnel (`cloudflared` sudah tertanam di dalam `.exe`).
+- **Akses dari mana saja** — jaringan lokal (LAN), Tailscale VPN, domain publik, atau Cloudflare Tunnel (`cloudflared` sudah tertanam di dalam `.exe`). Cloudflare Tunnel cukup dipasang dengan tombol **Login dengan Cloudflare**, tanpa menyalin token.
+- **Selalu layar penuh** — saat internet lambat, ketajaman turun seperti YouTube (1080p → 720p → 480p), tetapi layar tidak mengecil.
 - **Aman** — multi-akun dengan password Argon2id, daftar perangkat yang sedang terhubung (bisa diputus), riwayat aktivitas, dan pembatas percobaan login.
 - **Aplikasi desktop sederhana** — tombol Mulai/Hentikan Remote, berjalan di System Tray, opsi jalan otomatis saat Windows menyala, cegah PC tidur, dan **update otomatis** dari GitHub Releases.
 

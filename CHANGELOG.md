@@ -4,6 +4,24 @@ Format tiap versi: `## vX.Y.Z`, lalu `### Indonesia` dan `### English`.
 Bagian versi yang sedang dirilis otomatis masuk ke catatan GitHub Release dan
 ditampilkan di aplikasi setelah update.
 
+## v0.4.0
+
+### Indonesia
+- **Login dengan Cloudflare:** Cloudflare Tunnel kini bisa dipasang cukup dengan login di browser. Klik "Login dengan Cloudflare", pilih domain, lalu tunnel dibuat & tersambung otomatis di alamat remote.domainanda.com (default). Tidak perlu lagi menyalin token.
+- Nama alamat bisa diganti kapan saja (misalnya pc.domainanda.com): ubah kolom Alamat domain lalu klik Simpan. Hanya 1 alamat yang aktif; alamat lama otomatis dihapus, tanpa login ulang.
+- Proses tunnel ikut berhenti saat aplikasi ditutup, tidak tertinggal berjalan sendiri.
+- Alamat yang sudah dipakai (misalnya website) tidak akan pernah ditimpa. Ada peringatan bila memakai domain utama.
+- Layar remote selalu tampil penuh. Saat internet lambat, ketajaman turun seperti video YouTube (1080p → 720p → 480p) dan gambar sedikit buram, tetapi layarnya tidak lagi mengecil.
+- Panel Statistik menampilkan kualitas saat ini (misalnya 720p).
+
+### English
+- **Sign in with Cloudflare:** Cloudflare Tunnel can now be set up just by signing in from your browser. Click "Login dengan Cloudflare", pick your domain, and the tunnel is created and connected automatically at remote.yourdomain.com (default). No more copying tokens.
+- You can rename the address any time (e.g. pc.yourdomain.com): edit the address field and click Save. Only one address is active; the old one is removed automatically, no need to sign in again.
+- The tunnel process now stops together with the app instead of being left running.
+- Addresses already in use (e.g. a website) are never overwritten. You get a warning when using a root domain.
+- The remote screen now always fills the window. On a slow connection the sharpness drops like a YouTube video (1080p → 720p → 480p) and the picture gets slightly blurry, but the screen no longer shrinks.
+- The Stats panel shows the current quality (e.g. 720p).
+
 ## v0.3.1
 
 ### Indonesia

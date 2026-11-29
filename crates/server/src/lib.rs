@@ -409,7 +409,12 @@ async fn save_config(
     cfg.public_domain = form.public_domain.trim().to_string();
     cfg.rdp_host_hint = form.rdp_host_hint.trim().to_string();
     cfg.rdp_port = form.rdp_port;
-    cfg.cloudflare_token = form.cloudflare_token.trim().to_string();
+    let new_token = form.cloudflare_token.trim().to_string();
+    if new_token != cfg.cloudflare_token {
+        // Token ditempel manual -> tunnel dari dashboard Cloudflare
+        cfg.cloudflare_login = false;
+    }
+    cfg.cloudflare_token = new_token;
     cfg.use_https = form.use_https.is_some();
     cfg.auto_start = form.auto_start.is_some();
     cfg.prevent_sleep = form.prevent_sleep.is_some();
@@ -445,7 +450,7 @@ async fn start_tunnel(
     }
     let cfg = state.get_config();
     let ip = extract_client_ip(&headers, peer);
-    match state.tunnel.start_cloudflare(&cfg.cloudflare_token).await {
+    match state.tunnel.start_from_config(&cfg).await {
         Ok(st) => {
             let _ = state
                 .db

@@ -49,7 +49,7 @@ impl StreamMode {
                 q_min: 30,
                 q_max: 75,
                 q_start: 60,
-                min_w: 960,
+                min_w: 854,
                 max_w: 1920,
                 max_fps: 60,
                 max_inflight: 3,
@@ -134,7 +134,9 @@ enum Out {
 
 /// Daftar lebar output yang dicoba (besar -> kecil), dibatasi profil & layar asli
 fn width_levels(native: usize, p: &Profile) -> Vec<usize> {
-    let mut v: Vec<usize> = [native, 2560, 1920, 1600, 1366, 1280, 1024, 960, 800, 640]
+    // Tangga kualitas ala YouTube (lebar untuk 16:9): 1440p, 1080p, 900p, 720p, 540p, 480p, 360p.
+    // Yang turun hanya ketajaman gambar; browser tetap menampilkannya memenuhi layar.
+    let mut v: Vec<usize> = [native, 2560, 1920, 1600, 1280, 960, 854, 640]
         .into_iter()
         .filter(|w| *w <= native && *w <= p.max_w.max(640))
         .collect();
@@ -381,9 +383,9 @@ mod tests {
     fn width_levels_respect_profile() {
         assert_eq!(
             width_levels(2560, &StreamMode::Auto.profile()),
-            vec![1920, 1600, 1366, 1280, 1024, 960]
+            vec![1920, 1600, 1280, 960, 854]
         );
-        assert_eq!(width_levels(1366, &StreamMode::Low.profile()), vec![1280, 1024, 960, 800, 640]);
+        assert_eq!(width_levels(1366, &StreamMode::Low.profile()), vec![1280, 960, 854, 640]);
         assert_eq!(width_levels(2560, &StreamMode::Sharp.profile()), vec![2560]);
         assert_eq!(width_levels(1280, &StreamMode::Balanced.profile()), vec![1280]);
     }

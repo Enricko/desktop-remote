@@ -47,6 +47,12 @@ pub struct AppConfig {
     /// Tema aplikasi desktop: "system" (ikut Windows), "light", atau "dark"
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// Tunnel dibuat lewat "Login dengan Cloudflare" (cloudflared perlu diberi tahu alamat web lokal)
+    #[serde(default)]
+    pub cloudflare_login: bool,
+    /// Alamat yang sudah didaftarkan ke tunnel lewat login (untuk mendeteksi alamat yang diganti)
+    #[serde(default)]
+    pub cloudflare_route: String,
     /// Versi aplikasi desktop yang terakhir dibuka (untuk menampilkan "Yang baru" setelah update)
     #[serde(default)]
     pub last_version: String,
@@ -84,6 +90,8 @@ impl Default for AppConfig {
             use_https: true,
             start_service_on_launch: true,
             theme: default_theme(),
+            cloudflare_login: false,
+            cloudflare_route: String::new(),
             last_version: String::new(),
         }
     }

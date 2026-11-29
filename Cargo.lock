@@ -413,7 +413,7 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
 name = "desktop-remote"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "desktop-remote-core",
@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-remote-core"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -451,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "desktop-remote-server"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "askama",

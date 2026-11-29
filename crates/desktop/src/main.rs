@@ -15,7 +15,7 @@ mod win_gui {
     use desktop_remote_core::{
         config::NetworkMode,
         platform::{self, HostDiagnostics},
-        preview, CoreState,
+        preview, tunnel, CoreState,
     };
     use std::ffi::{c_void, OsStr};
     use std::os::windows::ffi::OsStrExt;
@@ -84,6 +84,8 @@ mod win_gui {
     const WM_UPDATE_RESULT: u32 = WM_APP + 2;
     const WM_UPDATE_PROGRESS: u32 = WM_APP + 3;
     const WM_UPDATE_DONE: u32 = WM_APP + 4;
+    const WM_CF_PROGRESS: u32 = WM_APP + 5;
+    const WM_CF_DONE: u32 = WM_APP + 6;
 
     // Ukuran dalam satuan "logis" (96 DPI) — otomatis diskalakan sesuai DPI layar
     const MIN_W: i32 = 760;
@@ -116,6 +118,7 @@ mod win_gui {
     const ID_CMB_MODE: usize = 1030;
     const ID_BTN_TUNNEL_START: usize = 1031;
     const ID_BTN_TUNNEL_STOP: usize = 1032;
+    const ID_BTN_CF_LOGIN: usize = 1034;
     const ID_BTN_SAVE: usize = 1033;
     const ID_BTN_THEME: usize = 1015;
     const ID_BTN_ADD_USER: usize = 1040;
@@ -190,6 +193,14 @@ mod win_gui {
     };
 
     static DARK_ON: AtomicBool = AtomicBool::new(false);
+
+    // "Login dengan Cloudflare" (berjalan di thread terpisah)
+    static CF_BUSY: AtomicBool = AtomicBool::new(false);
+    static CF_URL: Mutex<String> = Mutex::new(String::new());
+    static CF_MSG: Mutex<String> = Mutex::new(String::new());
+    /// Hasil: Ok((token, hostname)) atau Err(pesan)
+    static CF_RESULT: Mutex<Option<Result<tunnel::LoginResult, String>>> = Mutex::new(None);
+    const CF_HELP: &str = "Kosong = remote.<domain Anda>. Ganti nama: ubah kolom di atas, lalu Simpan.";
     static BR_BG: AtomicIsize = AtomicIsize::new(0);
     static BR_CARD: AtomicIsize = AtomicIsize::new(0);
     static BR_FIELD: AtomicIsize = AtomicIsize::new(0);
@@ -341,6 +352,8 @@ mod win_gui {
         lbl_mode_k: isize,
         cmb_mode: isize,
         lbl_mode_hint: isize,
+        lbl_cf_k: isize,
+        btn_cf_login: isize,
         lbl_token_k: isize,
         edt_token: isize,
         btn_tunnel_start: isize,
@@ -465,6 +478,134 @@ mod win_gui {
         let b = wide(body);
         unsafe {
             MessageBoxW(hwnd, b.as_ptr(), t.as_ptr(), MB_OK | icon);
+        }
+    }
+
+    // ───────────────────────── Login dengan Cloudflare ─────────────────────────
+
+    fn cf_login_start(hwnd: HWND) {
+        let Some(ctx) = CTX.get() else { return };
+        let u = &ctx.ui;
+        if CF_BUSY.load(Ordering::Relaxed) {
+            // Sedang menunggu login: buka lagi halaman login jika browser tertutup
+            let url = CF_URL.lock().map(|u| u.clone()).unwrap_or_default();
+            if !url.is_empty() {
+                open_url(&url);
+            }
+            return;
+        }
+        if !service_on() {
+            msg_box_icon(hwnd, "Remote Sedang Mati", "Klik \"Mulai Remote\" di tab Beranda terlebih dahulu.", MB_ICONWARNING);
+            return;
+        }
+        // Kosong = otomatis "remote.<domain yang dipilih saat login>"
+        let raw = get_text(u.edt_domain).trim().to_string();
+        let host = match if raw.is_empty() { Ok(String::new()) } else { tunnel::normalize_hostname(&raw) } {
+            Ok(h) => h,
+            Err(_) => {
+                msg_box_icon(
+                    hwnd,
+                    "Alamat Domain Tidak Valid",
+                    "Tulis alamat yang ingin dipakai di kolom \"Alamat domain\". Namanya bebas, misalnya:\n\n    \
+                     pc.domainanda.com\n    kantor.domainanda.com\n    rumah-budi.domainanda.com\n\n\
+                     Bagian belakangnya (domainanda.com) harus domain yang sudah terdaftar di akun Cloudflare Anda.\n\
+                     Bagian depannya terserah Anda dan akan dibuat otomatis.",
+                    MB_ICONWARNING,
+                );
+                return;
+            }
+        };
+        let name = tunnel::tunnel_name_for(&ctx.state.get_config().device_name);
+        let data_dir = ctx.state.data_dir.clone();
+        CF_BUSY.store(true, Ordering::Relaxed);
+        if let Ok(mut url) = CF_URL.lock() {
+            url.clear();
+        }
+        set_text(u.btn_cf_login, "Menunggu login...");
+        set_text(u.lbl_token_help, "Menyiapkan...");
+        let hw = hwnd as isize;
+        std::thread::spawn(move || {
+            let report = |msg: String| {
+                if let Ok(mut m) = CF_MSG.lock() {
+                    *m = msg;
+                }
+                unsafe {
+                    PostMessageW(hw as HWND, WM_CF_PROGRESS, 0, 0);
+                }
+            };
+            let res = tunnel::login_and_create_tunnel(&data_dir, &host, &name, &|p| match p {
+                tunnel::LoginProgress::WaitingBrowser(url) => {
+                    if let Ok(mut u) = CF_URL.lock() {
+                        *u = url;
+                    }
+                    report(
+                        "Silakan login di browser yang terbuka, pilih domain Anda, lalu klik Authorize. \
+                         (Browser tidak muncul? Klik tombol \"Menunggu login...\" untuk membukanya lagi.)"
+                            .into(),
+                    );
+                }
+                tunnel::LoginProgress::Step(s) => report(s),
+            });
+            if let Ok(mut r) = CF_RESULT.lock() {
+                *r = Some(res.map_err(|e| format!("{e:#}")));
+            }
+            unsafe {
+                PostMessageW(hw as HWND, WM_CF_DONE, 0, 0);
+            }
+        });
+    }
+
+    fn cf_login_done(hwnd: HWND) {
+        let Some(ctx) = CTX.get() else { return };
+        let u = &ctx.ui;
+        CF_BUSY.store(false, Ordering::Relaxed);
+        set_text(u.btn_cf_login, "Login dengan Cloudflare");
+        let Some(res) = CF_RESULT.lock().ok().and_then(|mut r| r.take()) else { return };
+        match res {
+            Ok(tunnel::LoginResult { token, hostname: host, note }) => {
+                set_text(u.edt_domain, &host);
+                let mut cfg = ctx.state.get_config();
+                cfg.cloudflare_token = token.clone();
+                cfg.cloudflare_login = true;
+                cfg.cloudflare_route = host.clone();
+                cfg.public_domain = host.clone();
+                cfg.network_mode = NetworkMode::CloudflareTunnel;
+                cfg.use_https = true;
+                if let Err(e) = ctx.state.update_config(cfg.clone()) {
+                    msg_box_icon(hwnd, "Gagal Menyimpan", &format!("{e:#}"), MB_ICONERROR);
+                    return;
+                }
+                set_text(u.edt_token, &token);
+                set_text(u.lbl_token_help, &format!("✓  Terhubung ke akun Cloudflare. Alamat: https://{host}"));
+                let _ = ctx.state.db.add_audit("desktop-host", "cloudflare_login", "127.0.0.1", &format!("Tunnel dibuat untuk {host}"));
+                let started = ctx.rt.block_on(ctx.state.tunnel.start_from_config(&cfg));
+                refresh_status(hwnd, false);
+                match started {
+                    Ok(_) => msg_box(
+                        hwnd,
+                        "Cloudflare Tunnel Siap",
+                        &format!(
+                            "PC ini sekarang bisa diakses dari internet di:\n\n    https://{host}\n\n\
+                             Alamat baru biasanya butuh 1–2 menit sampai bisa dibuka. Jika masih \"tidak \
+                             ditemukan\", tunggu sebentar: DNS internet Anda kadang masih mengingat \
+                             hasil lama.{}",
+                            note.map(|n| format!("\n\n{n}")).unwrap_or_default()
+                        ),
+                    ),
+                    Err(e) => msg_box_icon(hwnd, "Tunnel Gagal Dijalankan", &format!("{e:#}"), MB_ICONERROR),
+                }
+            }
+            Err(e) => {
+                set_text(u.lbl_token_help, CF_HELP);
+                let again = confirm(
+                    hwnd,
+                    "Login Cloudflare Gagal",
+                    &format!("{e}\n\nHapus login Cloudflare yang tersimpan agar percobaan berikutnya bisa memakai akun / domain lain?"),
+                );
+                if again {
+                    tunnel::forget_cloudflare_login(&ctx.state.data_dir);
+                }
+            }
         }
     }
 
@@ -699,7 +840,7 @@ mod win_gui {
     fn mode_hint(mode: usize) -> &'static str {
         match mode {
             MODE_CLOUDFLARE => {
-                "Akses dari internet tanpa perlu membuka port router. Butuh akun Cloudflare (gratis) dan token tunnel."
+                "Akses dari internet tanpa membuka port router. Gratis, butuh akun & domain di Cloudflare."
             }
             MODE_DOMAIN => {
                 "Untuk pengguna lanjutan yang sudah punya domain + reverse proxy HTTPS yang mengarah ke PC ini."
@@ -853,23 +994,28 @@ mod win_gui {
                 mv(u.lbl_mode_k, ix, y, key_w, 28);
                 mv(u.cmb_mode, fx, y, fw, 300);
                 y += 34;
-                mv(u.lbl_mode_hint, fx, y, fw, 38);
-                y += 44;
                 let mode = MODE.load(Ordering::Relaxed);
-                if mode == MODE_CLOUDFLARE {
-                    let bw = 110;
-                    let tw = fw - (bw + 8) * 2;
-                    mv(u.lbl_token_k, ix, y, key_w, 28);
-                    mv(u.edt_token, fx, y, tw, 28);
-                    mv(u.btn_tunnel_start, fx + tw + 8, y - 1, bw, 30);
-                    mv(u.btn_tunnel_stop, fx + tw + 8 + bw + 8, y - 1, bw, 30);
-                    y += 32;
-                    mv(u.lbl_token_help, fx, y, fw, 20);
-                    y += 30;
-                }
+                // Petunjuk mode Cloudflare cukup 1 baris (kartunya sudah berisi banyak kolom)
+                let hint_h = if mode == MODE_CLOUDFLARE { 20 } else { 38 };
+                mv(u.lbl_mode_hint, fx, y, fw, hint_h);
+                y += hint_h + 6;
                 if mode != MODE_LOCAL {
                     mv(u.lbl_domain_k, ix, y, key_w, 28);
                     mv(u.edt_domain, fx, y, fw, 28);
+                    y += 38;
+                }
+                if mode == MODE_CLOUDFLARE {
+                    let bw = 110;
+                    let lw = fw - (bw + 8) * 2;
+                    mv(u.lbl_cf_k, ix, y, key_w, 28);
+                    mv(u.btn_cf_login, fx, y - 2, lw, 32);
+                    mv(u.btn_tunnel_start, fx + lw + 8, y - 1, bw, 30);
+                    mv(u.btn_tunnel_stop, fx + lw + 8 + bw + 8, y - 1, bw, 30);
+                    y += 36;
+                    mv(u.lbl_token_help, fx, y, fw, 20);
+                    y += 26;
+                    mv(u.lbl_token_k, ix, y, key_w, 28);
+                    mv(u.edt_token, fx, y, fw, 28);
                     y += 38;
                 }
                 mv(u.lbl_rdphost_k, ix, y, key_w, 28);
@@ -1379,7 +1525,7 @@ mod win_gui {
         let task = ctx.rt.spawn(async move {
             let cfg = state.get_config();
             if cfg.network_mode == NetworkMode::CloudflareTunnel && !cfg.cloudflare_token.trim().is_empty() {
-                let _ = state.tunnel.start_cloudflare(&cfg.cloudflare_token).await;
+                let _ = state.tunnel.start_from_config(&cfg).await;
             }
             if let Err(e) = desktop_remote_server::serve_listener(state, listener).await {
                 tracing::error!("server error: {e}");
@@ -1665,7 +1811,12 @@ mod win_gui {
         }
         cfg.public_domain = get_text(u.edt_domain).trim().to_string();
         cfg.rdp_host_hint = get_text(u.edt_rdphost).trim().to_string();
-        cfg.cloudflare_token = get_text(u.edt_token).trim().to_string();
+        let new_token = get_text(u.edt_token).trim().to_string();
+        if new_token != cfg.cloudflare_token {
+            // Token ditempel manual -> tunnel dari dashboard Cloudflare
+            cfg.cloudflare_login = false;
+        }
+        cfg.cloudflare_token = new_token;
 
         let mode_idx = unsafe { SendMessageW(u.cmb_mode as HWND, CB_GETCURSEL, 0, 0) } as usize;
         cfg.network_mode = match mode_idx {
@@ -1701,10 +1852,27 @@ mod win_gui {
                     &format!("Domain={}, Mode={:?}", cfg.public_domain, cfg.network_mode),
                 );
                 refresh_status(hwnd, true);
+                // Alamat diganti pada tunnel hasil login -> daftarkan alamat baru ke Cloudflare
+                // (sudah login sebelumnya, jadi tidak perlu buka browser lagi)
+                let route_changed = show_popup
+                    && mode_idx == MODE_CLOUDFLARE
+                    && cfg.cloudflare_login
+                    // kosong = kembali ke default remote.<domain>
+                    && (cfg.public_domain.is_empty() || !cfg.public_domain.eq_ignore_ascii_case(&cfg.cloudflare_route));
+                if route_changed && service_on() {
+                    cf_login_start(hwnd);
+                    return true;
+                }
                 if show_popup {
                     let mut body = format!("Pengaturan berhasil disimpan.{startup_msg}");
                     if mode_idx == MODE_CLOUDFLARE && cfg.cloudflare_token.is_empty() {
                         body.push_str("\n\nCatatan: token Cloudflare masih kosong, jadi tunnel belum bisa dihubungkan.");
+                    }
+                    if route_changed {
+                        body.push_str(
+                            "\n\nAlamat baru belum terdaftar di Cloudflare. Klik \"Mulai Remote\", lalu \
+                             klik \"Login dengan Cloudflare\" untuk mendaftarkannya.",
+                        );
                     }
                     msg_box(hwnd, "Tersimpan", &body);
                 }
@@ -1891,8 +2059,8 @@ mod win_gui {
                 if !save_from_ui(hwnd, false) {
                     return;
                 }
-                let token = ctx.state.get_config().cloudflare_token;
-                match ctx.rt.block_on(ctx.state.tunnel.start_cloudflare(&token)) {
+                let cfg = ctx.state.get_config();
+                match ctx.rt.block_on(ctx.state.tunnel.start_from_config(&cfg)) {
                     Ok(st) => {
                         refresh_status(hwnd, false);
                         msg_box(hwnd, "Cloudflare Tunnel", &st.message);
@@ -1900,6 +2068,7 @@ mod win_gui {
                     Err(e) => msg_box_icon(hwnd, "Tunnel Gagal Dihubungkan", &format!("{e}"), MB_ICONERROR),
                 }
             }
+            ID_BTN_CF_LOGIN => cf_login_start(hwnd),
             ID_BTN_TUNNEL_STOP => {
                 let _ = ctx.rt.block_on(ctx.state.tunnel.stop());
                 refresh_status(hwnd, false);
@@ -2083,6 +2252,17 @@ mod win_gui {
             WM_UPDATE_PROGRESS => {
                 set_footer_msg(&format!("Mengunduh update... {wparam}%"));
                 update_footer();
+                0
+            }
+            WM_CF_PROGRESS => {
+                if let Some(ctx) = CTX.get() {
+                    let m = CF_MSG.lock().map(|m| m.clone()).unwrap_or_default();
+                    set_text(ctx.ui.lbl_token_help, &m);
+                }
+                0
+            }
+            WM_CF_DONE => {
+                cf_login_done(hwnd);
                 0
             }
             WM_UPDATE_DONE => {
@@ -2358,19 +2538,21 @@ mod win_gui {
             SendMessageW(cmb_mode as HWND, CB_SETCURSEL, mode, 0);
             let lbl_mode_hint = b.para(sett, a, Kind::CardMuted, mode_hint(mode), f_small);
 
-            let lbl_token_k = b.label(sett, Cond::Cloudflare, Kind::Card, "Token Cloudflare", f_reg);
-            let edt_token = b.edit(sett, Cond::Cloudflare, &cfg.cloudflare_token, ES_PASSWORD as u32, "Tempel token tunnel di sini", f_reg);
+            let lbl_cf_k = b.label(sett, Cond::Cloudflare, Kind::Card, "Akun Cloudflare", f_reg);
+            let btn_cf_login = b.owner_button(sett, Cond::Cloudflare, Kind::Card, "Login dengan Cloudflare", ID_BTN_CF_LOGIN, f_btn);
+            let lbl_token_k = b.label(sett, Cond::Cloudflare, Kind::Card, "Token (manual)", f_reg);
+            let edt_token = b.edit(sett, Cond::Cloudflare, &cfg.cloudflare_token, ES_PASSWORD as u32, "Opsional — jika tunnel dibuat sendiri di dashboard Cloudflare", f_reg);
             let btn_tunnel_start = b.button(sett, Cond::Cloudflare, Kind::Ctrl, "Hubungkan", ID_BTN_TUNNEL_START, f_reg);
             let btn_tunnel_stop = b.button(sett, Cond::Cloudflare, Kind::Ctrl, "Putuskan", ID_BTN_TUNNEL_STOP, f_reg);
             let lbl_token_help = b.para(
                 sett,
                 Cond::Cloudflare,
                 Kind::CardMuted,
-                "Token didapat di dash.cloudflare.com → Zero Trust → Networks → Tunnels.",
+                CF_HELP,
                 f_small,
             );
             let lbl_domain_k = b.label(sett, Cond::NotLocal, Kind::Card, "Alamat domain", f_reg);
-            let edt_domain = b.edit(sett, Cond::NotLocal, &cfg.public_domain, 0, "contoh: remote.domainanda.com", f_reg);
+            let edt_domain = b.edit(sett, Cond::NotLocal, &cfg.public_domain, 0, "kosongkan untuk remote.<domain Anda>", f_reg);
 
             let rdp_hint = if cfg.rdp_host_hint.trim() == "100.64.0.10" {
                 String::new()
@@ -2428,7 +2610,7 @@ mod win_gui {
                 lbl_rdpaddr_k, edt_rdpaddr, btn_export_rdp, lbl_login,
                 lbl_gen_title, lbl_device_k, edt_device, chk_autostart, chk_antisleep, chk_service_launch,
                 lbl_acc_title, lbl_mode_k, cmb_mode, lbl_mode_hint,
-                lbl_token_k, edt_token, btn_tunnel_start, btn_tunnel_stop, lbl_token_help,
+                lbl_cf_k, btn_cf_login, lbl_token_k, edt_token, btn_tunnel_start, btn_tunnel_stop, lbl_token_help,
                 lbl_domain_k, edt_domain, lbl_rdphost_k, edt_rdphost, btn_save,
                 lbl_add_title, lbl_add_hint, lbl_nu_k, edt_nu, lbl_np_k, edt_np, btn_add_user,
                 lbl_pw_title, lbl_pw_hint, lbl_pw1_k, edt_pw1, lbl_pw2_k, edt_pw2, btn_change_pw,

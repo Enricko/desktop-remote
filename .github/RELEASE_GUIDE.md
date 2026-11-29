@@ -17,7 +17,7 @@
 
 **4. Akses dari luar rumah / kantor** (pilih salah satu)
 - **Tailscale (paling mudah):** pasang Tailscale di PC ini dan di HP, login dengan akun yang sama, lalu buka alamat *Tailscale VPN*.
-- **Cloudflare Tunnel:** isi token di tab **Pengaturan → Akses dari luar jaringan**, lalu klik **Hubungkan**.
+- **Cloudflare Tunnel:** di tab **Pengaturan → Akses dari luar jaringan**, pilih Cloudflare Tunnel, boleh kosongkan Alamat domain (otomatis `remote.domainanda.com`) atau isi nama sendiri, lalu klik **Login dengan Cloudflare** dan pilih domain Anda di browser. Tunnel dibuat otomatis. Butuh domain yang sudah terdaftar di Cloudflare.
 
 **Tips**
 - Internet lambat? Buka **Kualitas → Hemat data**, atau turunkan FPS ke 15.
@@ -44,7 +44,7 @@
 
 **4. Access from outside your home / office** (pick one)
 - **Tailscale (easiest):** install Tailscale on this PC and on your phone, sign in with the same account, then open the *Tailscale VPN* address.
-- **Cloudflare Tunnel:** enter your token in **Pengaturan (Settings) → Akses dari luar jaringan**, then click **Hubungkan** (Connect).
+- **Cloudflare Tunnel:** in **Pengaturan (Settings) → Akses dari luar jaringan**, choose Cloudflare Tunnel, leave the address empty (defaults to `remote.yourdomain.com`) or type your own, click **Login dengan Cloudflare** and pick your domain in the browser. The tunnel is created automatically. Requires a domain already added to Cloudflare.
 
 **Tips**
 - Slow internet? Open **Kualitas → Hemat data** (Quality → Data saver), or lower FPS to 15.

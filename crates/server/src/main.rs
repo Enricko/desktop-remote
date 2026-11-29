@@ -15,7 +15,7 @@ async fn main() -> Result<()> {
     let bind_addr = std::env::var("DESKTOP_REMOTE_BIND").unwrap_or(cfg.bind_addr.clone());
 
     if !cfg.cloudflare_token.trim().is_empty() {
-        let _ = state.tunnel.start_cloudflare(&cfg.cloudflare_token).await;
+        let _ = state.tunnel.start_from_config(&cfg).await;
     }
 
     desktop_remote_server::serve(state, &bind_addr).await

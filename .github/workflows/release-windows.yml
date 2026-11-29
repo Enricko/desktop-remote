@@ -31,9 +31,16 @@ jobs:
           name: DesktopRemote-windows-x86_64
           path: target/release/DesktopRemote.exe
 
+      - name: Prepare release notes (CHANGELOG + panduan ID/EN)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: ./.github/scripts/release-notes.ps1 -Tag "${{ github.ref_name }}" -Out release_body.md
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: Desktop Remote ${{ github.ref_name }}
+          body_path: release_body.md
           files: target/release/DesktopRemote.exe
           generate_release_notes: true

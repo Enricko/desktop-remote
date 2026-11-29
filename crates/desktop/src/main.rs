@@ -76,6 +76,7 @@ mod win_gui {
     const TIMER_COPY_RESET: usize = 2;
     const TIMER_UPDATE: usize = 3;
     const TIMER_UPDATE_FIRST: usize = 4;
+    const TIMER_WHATS_NEW: usize = 5;
     /// Cek update berkala tiap 6 jam
     const UPDATE_INTERVAL_MS: u32 = 6 * 60 * 60 * 1000;
 
@@ -465,6 +466,30 @@ mod win_gui {
         unsafe {
             MessageBoxW(hwnd, b.as_ptr(), t.as_ptr(), MB_OK | icon);
         }
+    }
+
+    /// Dialog "Yang baru" setelah aplikasi diperbarui (isi dari CHANGELOG.md)
+    fn show_whats_new(hwnd: HWND) {
+        show_window(hwnd);
+        let items = update::release_notes(CURRENT_VERSION).unwrap_or_default();
+        let mut body = format!("{APP_NAME} sudah diperbarui ke v{CURRENT_VERSION}.\n\n");
+        if !items.is_empty() {
+            body.push_str("Yang baru:\n");
+            for it in &items {
+                body.push_str(&format!("  •  {it}\n"));
+            }
+            body.push('\n');
+        }
+        body.push_str("Buka catatan rilis & panduan lengkap di GitHub?");
+        if confirm_info(hwnd, &format!("Yang baru di v{CURRENT_VERSION}"), &body) {
+            open_url(&update::release_page(CURRENT_VERSION));
+        }
+    }
+
+    fn confirm_info(hwnd: HWND, title: &str, body: &str) -> bool {
+        let t = wide(title);
+        let b = wide(body);
+        unsafe { MessageBoxW(hwnd, b.as_ptr(), t.as_ptr(), MB_YESNO | MB_ICONINFORMATION) == IDYES }
     }
 
     fn confirm(hwnd: HWND, title: &str, body: &str) -> bool {
@@ -2027,6 +2052,11 @@ mod win_gui {
             WM_TIMER => {
                 if wparam == TIMER_REFRESH {
                     refresh_status(hwnd, false);
+                } else if wparam == TIMER_WHATS_NEW {
+                    unsafe {
+                        KillTimer(hwnd, TIMER_WHATS_NEW);
+                    }
+                    show_whats_new(hwnd);
                 } else if wparam == TIMER_UPDATE_FIRST {
                     unsafe {
                         KillTimer(hwnd, TIMER_UPDATE_FIRST);
@@ -2436,12 +2466,16 @@ mod win_gui {
             // Cek update 5 detik setelah dibuka, lalu tiap 6 jam
             SetTimer(hwnd, TIMER_UPDATE_FIRST, 5000, None);
             SetTimer(hwnd, TIMER_UPDATE, UPDATE_INTERVAL_MS, None);
-            if just_updated {
-                tray_balloon(
-                    hwnd,
-                    &format!("{APP_NAME} berhasil diperbarui"),
-                    &format!("Sekarang memakai versi v{CURRENT_VERSION}."),
-                );
+            // Pertama kali membuka versi baru -> tampilkan "Yang baru" (bukan saat instalasi pertama)
+            if cfg.last_version != CURRENT_VERSION {
+                if just_updated || !cfg.last_version.is_empty() {
+                    SetTimer(hwnd, TIMER_WHATS_NEW, 1200, None);
+                }
+                if let Some(ctx) = CTX.get() {
+                    let mut c = ctx.state.get_config();
+                    c.last_version = CURRENT_VERSION.to_string();
+                    let _ = ctx.state.update_config(c);
+                }
             }
 
             let mut msg: MSG = std::mem::zeroed();

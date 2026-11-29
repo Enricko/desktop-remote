@@ -53,14 +53,18 @@ cargo run --release -p desktop-remote-core --example bench_capture
 
 ## Rilis Versi Baru
 
-Naikkan `version` di `Cargo.toml`, lalu push tag:
+1. Naikkan `version` di `Cargo.toml`.
+2. Tulis perubahannya di [`CHANGELOG.md`](CHANGELOG.md) dengan judul `## v0.x.y`, berisi bagian `### Indonesia` dan `### English`.
+   (`cargo test` dan workflow rilis akan gagal jika bagian versi ini belum ada.)
+3. Commit, lalu push tag:
 
 ```powershell
 git tag v0.x.y
 git push origin v0.x.y
 ```
 
-GitHub Actions akan mem-build `DesktopRemote.exe` dan membuat Release. Aplikasi yang sudah terpasang akan mendeteksi versi baru secara otomatis.
+GitHub Actions akan mem-build `DesktopRemote.exe` dan membuat Release berisi **"Apa yang baru"** dari `CHANGELOG.md` plus **panduan cara pakai ID/EN** (`.github/RELEASE_GUIDE.md`).
+Aplikasi yang sudah terpasang akan mendeteksi versi baru, dan setelah update menampilkan daftar perubahannya.
 
 ## Struktur Proyek
 

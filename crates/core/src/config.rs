@@ -47,6 +47,9 @@ pub struct AppConfig {
     /// Tema aplikasi desktop: "system" (ikut Windows), "light", atau "dark"
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// Versi aplikasi desktop yang terakhir dibuka (untuk menampilkan "Yang baru" setelah update)
+    #[serde(default)]
+    pub last_version: String,
 }
 
 fn default_theme() -> String {
@@ -81,6 +84,7 @@ impl Default for AppConfig {
             use_https: true,
             start_service_on_launch: true,
             theme: default_theme(),
+            last_version: String::new(),
         }
     }
 }

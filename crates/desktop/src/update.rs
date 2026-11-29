@@ -12,6 +12,41 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const USER_AGENT: &str = "DesktopRemote-Updater";
 
+/// Catatan perubahan semua versi, ditanam ke dalam .exe
+const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
+
+/// Daftar perubahan (bahasa Indonesia) untuk `version` dari CHANGELOG.md
+pub fn release_notes(version: &str) -> Option<Vec<String>> {
+    release_notes_from(CHANGELOG, version)
+}
+
+fn release_notes_from(changelog: &str, version: &str) -> Option<Vec<String>> {
+    let header = format!("## v{}", version.trim_start_matches(['v', 'V']));
+    let mut lines = changelog.lines().skip_while(|l| l.trim() != header).skip(1);
+    let mut items = Vec::new();
+    let mut lang: Option<String> = None;
+    for l in lines.by_ref() {
+        let t = l.trim();
+        if t.starts_with("## ") {
+            break;
+        }
+        if let Some(h) = t.strip_prefix("### ") {
+            lang = Some(h.trim().to_ascii_lowercase());
+            continue;
+        }
+        let wanted = lang.as_deref().is_none_or(|h| h.starts_with("indonesia"));
+        if let (true, Some(item)) = (wanted, t.strip_prefix("- ")) {
+            items.push(item.trim().to_string());
+        }
+    }
+    (!items.is_empty()).then_some(items)
+}
+
+/// Halaman rilis GitHub untuk versi tertentu
+pub fn release_page(version: &str) -> String {
+    format!("https://github.com/{GITHUB_REPO}/releases/tag/v{}", version.trim_start_matches(['v', 'V']))
+}
+
 #[derive(Debug, Clone)]
 pub struct UpdateInfo {
     /// Versi terbaru tanpa awalan "v", misal "0.3.0"
@@ -275,6 +310,29 @@ mod tests {
         assert!(!is_newer("v0.2.0", "0.2.0"));
         assert!(!is_newer("v0.1.9", "0.2.0"));
         assert!(!is_newer("latest", "0.2.0"));
+    }
+
+    #[test]
+    fn reads_release_notes() {
+        let log = "# Changelog
+
+## v1.1.0
+
+### Indonesia
+- Fitur A
+- Fitur B
+
+### English
+- Feature A
+
+## v1.0.0
+- Lama
+";
+        assert_eq!(release_notes_from(log, "1.1.0").unwrap(), vec!["Fitur A", "Fitur B"]);
+        assert_eq!(release_notes_from(log, "v1.0.0").unwrap(), vec!["Lama"]);
+        assert!(release_notes_from(log, "2.0.0").is_none());
+        // Changelog asli wajib punya catatan untuk versi yang sedang dibuild
+        assert!(release_notes(CURRENT_VERSION).is_some(), "CHANGELOG.md belum punya bagian v{CURRENT_VERSION}");
     }
 
     /// Butuh internet: `cargo test -p desktop-remote -- --ignored`

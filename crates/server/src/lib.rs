@@ -12,8 +12,8 @@ use axum::{
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use futures_util::{SinkExt, StreamExt};
-use lufria_core::{
-    capture::{self, RemoteInputEvent},
+use desktop_remote_core::{
+    capture,
     config::{AppConfig, NetworkMode},
     db::{AuditLogRecord, SessionRecord, UserRecord},
     platform::{self, HostDiagnostics},
@@ -24,11 +24,12 @@ use lufria_core::{
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
 use tower_http::trace::TraceLayer;
 use tracing::info;
 
-const SESSION_COOKIE: &str = "lufria_session";
+mod stream;
+
+const SESSION_COOKIE: &str = "dr_session";
 
 #[derive(Template)]
 #[template(path = "login.html")]
@@ -36,6 +37,7 @@ struct LoginTemplate {
     device_name: String,
     public_domain: String,
     error: String,
+    default_password: bool,
 }
 
 #[derive(Template)]
@@ -58,8 +60,8 @@ struct DashboardTemplate {
 struct RemoteTemplate {
     device_name: String,
     username: String,
-    #[allow(dead_code)] simulation_mode: bool,
-    #[allow(dead_code)] rdp_port: u16,
+    is_admin: bool,
+    default_password: bool,
 }
 
 fn render_template<T: Template>(tpl: T) -> Response {
@@ -115,7 +117,7 @@ fn redirect_with_flash(msg: &str) -> Redirect {
             }
         })
         .collect();
-    Redirect::to(&format!("/?msg={encoded}"))
+    Redirect::to(&format!("/dashboard?msg={encoded}"))
 }
 
 #[derive(Deserialize, Default)]
@@ -135,6 +137,7 @@ async fn login_page(
     render_template(LoginTemplate {
         device_name: cfg.device_name,
         public_domain: cfg.public_domain,
+            default_password: state.db.admin_uses_default_password(),
         error: q.msg.unwrap_or_default(),
     })
 }
@@ -160,6 +163,7 @@ async fn login_submit(
         return render_template(LoginTemplate {
             device_name: cfg.device_name,
             public_domain: cfg.public_domain,
+            default_password: state.db.admin_uses_default_password(),
             error: format!(
                 "Terlalu banyak percobaan gagal dari IP ini. Coba lagi dalam {wait_secs} detik."
             ),
@@ -185,6 +189,7 @@ async fn login_submit(
             render_template(LoginTemplate {
                 device_name: cfg.device_name,
                 public_domain: cfg.public_domain,
+            default_password: state.db.admin_uses_default_password(),
                 error: "Username atau password salah (atau akun nonaktif).".to_string(),
             })
         }
@@ -263,16 +268,17 @@ async fn remote_page(
     let cfg = state.get_config();
     render_template(RemoteTemplate {
         device_name: cfg.device_name,
+        is_admin: user.role == "admin",
+        default_password: user.role == "admin" && state.db.admin_uses_default_password(),
         username: user.username,
-        simulation_mode: !cfg!(target_os = "windows"),
-        rdp_port: cfg.rdp_port,
     })
 }
 
 #[derive(Deserialize, Default)]
 struct WsRemoteQuery {
     fps: Option<u64>,
-    quality: Option<u8>,
+    /// auto | low | balanced | sharp
+    mode: Option<stream::StreamMode>,
 }
 
 async fn ws_rdp_handler(
@@ -287,9 +293,9 @@ async fn ws_rdp_handler(
         return (StatusCode::UNAUTHORIZED, "Unauthorized").into_response();
     };
     let ip = extract_client_ip(&headers, peer);
-    let fps = q.fps.unwrap_or(45).clamp(10, 60);
-    let quality = q.quality.unwrap_or(68).clamp(35, 92);
-    ws.on_upgrade(move |socket| handle_remote_socket(socket, state, user, ip, fps, quality))
+    let fps = q.fps.unwrap_or(30).clamp(5, 60);
+    let mode = q.mode.unwrap_or(stream::StreamMode::Auto);
+    ws.on_upgrade(move |socket| handle_remote_socket(socket, state, user, ip, fps, mode))
 }
 
 async fn handle_remote_socket(
@@ -298,17 +304,16 @@ async fn handle_remote_socket(
     user: SessionRecord,
     ip: String,
     fps: u64,
-    quality: u8,
+    mode: stream::StreamMode,
 ) {
-    use std::sync::atomic::{AtomicBool, Ordering};
     let screen = capture::screen_info();
     let _ = state.db.add_audit(
         &user.username,
         "remote_connected",
         &ip,
         &format!(
-            "Sesi Web Remote aktif ({}x{}, {} FPS, real_capture={})",
-            screen.width, screen.height, fps, screen.real_capture
+            "Sesi Web Remote aktif ({}x{}, {} FPS, mode={:?}, real_capture={})",
+            screen.width, screen.height, fps, mode, screen.real_capture
         ),
     );
 
@@ -320,7 +325,6 @@ async fn handle_remote_socket(
         "height": screen.height,
         "real_capture": screen.real_capture,
         "fps": fps,
-        "quality": quality,
         "protocol": "LFT1"
     });
     if ws_tx.send(Message::Text(meta.to_string())).await.is_err() {
@@ -328,68 +332,8 @@ async fn handle_remote_socket(
     }
 
     if screen.real_capture {
-        // Dedicated OS thread dengan persistent DIBSection + dirty-tile delta + backpressure ACK
-        let stop_flag = Arc::new(AtomicBool::new(false));
-        let force_kf = Arc::new(AtomicBool::new(true));
-        let stop_cap = Arc::clone(&stop_flag);
-        let kf_cap = Arc::clone(&force_kf);
-
-        // Channel kecil (kapasitas 2) = natural backpressure, frame tidak pernah menumpuk/lag!
-        let (frame_tx, mut frame_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(2);
-        let frame_interval = Duration::from_micros((1_000_000 / fps).max(15_500));
-
-        let cap_thread = std::thread::spawn(move || {
-            let Ok(mut cap) = capture::FastCapturer::new() else {
-                return;
-            };
-            while !stop_cap.load(Ordering::Relaxed) {
-                let t0 = std::time::Instant::now();
-                let kf = kf_cap.swap(false, Ordering::AcqRel);
-                match cap.capture_delta_packet(quality, kf) {
-                    Ok(Some(packet)) => {
-                        if frame_tx.blocking_send(packet).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(_) => {
-                        std::thread::sleep(Duration::from_millis(50));
-                    }
-                }
-                let elapsed = t0.elapsed();
-                if elapsed < frame_interval {
-                    std::thread::sleep(frame_interval - elapsed);
-                }
-            }
-        });
-
-        let send_task = tokio::spawn(async move {
-            while let Some(pkt) = frame_rx.recv().await {
-                if ws_tx.send(Message::Binary(pkt)).await.is_err() {
-                    break;
-                }
-            }
-        });
-
-        while let Some(Ok(msg)) = ws_rx.next().await {
-            match msg {
-                Message::Text(txt) => {
-                    if let Ok(ev) = serde_json::from_str::<RemoteInputEvent>(&txt) {
-                        if matches!(ev, RemoteInputEvent::ForceKeyframe) {
-                            force_kf.store(true, Ordering::Release);
-                        } else {
-                            let _ = capture::inject_input(&ev);
-                        }
-                    }
-                }
-                Message::Close(_) => break,
-                _ => {}
-            }
-        }
-
-        stop_flag.store(true, Ordering::Relaxed);
-        send_task.abort();
-        let _ = cap_thread.join();
+        // Streaming adaptif + kontrol aliran ACK (lihat stream.rs)
+        stream::run(ws_tx, ws_rx, state.stop_signal.subscribe(), fps, mode).await;
     } else {
         // MODE SIMULASI LINUX: echo event input agar bisa tes WebSocket
         let cfg = state.get_config();
@@ -731,7 +675,7 @@ async fn download_rdp_file(
             (header::CONTENT_TYPE, "application/x-rdp; charset=utf-8"),
             (
                 header::CONTENT_DISPOSITION,
-                "attachment; filename=\"lufria-windows-remote.rdp\"",
+                "attachment; filename=\"desktop-remote.rdp\"",
             ),
         ],
         rdp_content,
@@ -748,6 +692,15 @@ struct HealthResponse {
     real_capture: bool,
 }
 
+/// 200 jika cookie login masih berlaku, 401 jika tidak (dipakai halaman remote saat koneksi putus)
+async fn session_api(State(state): State<Arc<CoreState>>, jar: CookieJar) -> StatusCode {
+    if current_session(&state, &jar).is_some() {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::UNAUTHORIZED
+    }
+}
+
 async fn health_api(State(state): State<Arc<CoreState>>) -> Json<HealthResponse> {
     let cfg = state.get_config();
     let sc = capture::screen_info();
@@ -762,13 +715,15 @@ async fn health_api(State(state): State<Arc<CoreState>>) -> Json<HealthResponse>
 
 pub fn build_router(state: Arc<CoreState>) -> Router {
     Router::new()
-        .route("/", get(dashboard_page))
+        .route("/", get(remote_page))
+        .route("/dashboard", get(dashboard_page))
         .route("/login", get(login_page).post(login_submit))
         .route("/logout", post(logout_submit))
-        .route("/remote", get(remote_page))
+        .route("/remote", get(|| async { Redirect::permanent("/") }))
         .route("/ws/rdp", get(ws_rdp_handler))
         .route("/api/download-rdp", get(download_rdp_file))
         .route("/api/health", get(health_api))
+        .route("/api/session", get(session_api))
         .route("/admin/config", post(save_config))
         .route("/admin/tunnel/start", post(start_tunnel))
         .route("/admin/tunnel/stop", post(stop_tunnel))
@@ -783,13 +738,30 @@ pub fn build_router(state: Arc<CoreState>) -> Router {
 }
 
 pub async fn serve(state: Arc<CoreState>, bind_addr: &str) -> Result<()> {
-    let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
-    info!("Lufria Desktop Remote listening on http://{bind_addr}");
+    serve_listener(state, listener).await
+}
+
+/// Jalankan server pada listener yang sudah di-bind. Berhenti dengan rapi saat
+/// `state.stop_signal` bernilai `true` (sesi remote aktif ikut ditutup).
+pub async fn serve_listener(state: Arc<CoreState>, listener: tokio::net::TcpListener) -> Result<()> {
+    let mut stop_rx = state.stop_signal.subscribe();
+    let app = build_router(state);
+    if let Ok(addr) = listener.local_addr() {
+        info!("Desktop Remote listening on http://{addr}");
+    }
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(async move {
+        while !*stop_rx.borrow_and_update() {
+            if stop_rx.changed().await.is_err() {
+                break;
+            }
+        }
+    })
     .await?;
+    info!("Desktop Remote server dihentikan");
     Ok(())
 }

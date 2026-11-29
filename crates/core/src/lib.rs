@@ -1,6 +1,8 @@
 pub mod capture;
 pub mod config;
 pub mod db;
+#[cfg(target_os = "windows")]
+mod dxgi;
 pub mod platform;
 pub mod preview;
 pub mod tunnel;
@@ -62,6 +64,8 @@ pub struct CoreState {
     pub db: Database,
     pub tunnel: TunnelManager,
     pub rate_limiter: RateLimiter,
+    /// Sinyal berhenti layanan remote: `true` = server & semua sesi remote harus ditutup
+    pub stop_signal: tokio::sync::watch::Sender<bool>,
 }
 
 impl CoreState {
@@ -77,6 +81,7 @@ impl CoreState {
             config: RwLock::new(config),
             db,
             rate_limiter: RateLimiter::default(),
+            stop_signal: tokio::sync::watch::channel(false).0,
         }))
     }
 

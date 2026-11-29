@@ -51,7 +51,7 @@ pub struct Database {
 impl Database {
     pub fn open(data_dir: &Path) -> Result<Self> {
         std::fs::create_dir_all(data_dir)?;
-        let db_path = data_dir.join("lufria_remote.db");
+        let db_path = data_dir.join("desktop_remote.db");
         let conn = Connection::open(db_path).context("gagal membuka SQLite database")?;
         let db = Self {
             conn: Mutex::new(conn),
@@ -159,6 +159,36 @@ impl Database {
         )
         .context("username mungkin sudah dipakai")?;
         Ok(())
+    }
+
+    /// true jika akun `admin` masih memakai password bawaan `admin123` (untuk peringatan di UI)
+    pub fn admin_uses_default_password(&self) -> bool {
+        let hash: Option<String> = {
+            let conn = self.conn.lock().unwrap();
+            conn.query_row(
+                "SELECT password_hash FROM users WHERE username = 'admin'",
+                [],
+                |r| r.get(0),
+            )
+            .ok()
+        };
+        hash.map(|h| Self::verify_password("admin123", &h))
+            .unwrap_or(false)
+    }
+
+    /// Ganti password berdasarkan username (dipakai oleh aplikasi desktop)
+    pub fn update_password_by_username(&self, username: &str, new_password: &str) -> Result<()> {
+        let username = username.trim().to_lowercase();
+        let user_id: i64 = {
+            let conn = self.conn.lock().unwrap();
+            conn.query_row(
+                "SELECT id FROM users WHERE username = ?1",
+                params![username],
+                |r| r.get(0),
+            )
+            .map_err(|_| anyhow!("User '{username}' tidak ditemukan"))?
+        };
+        self.update_password(user_id, new_password)
     }
 
     pub fn update_password(&self, user_id: i64, new_password: &str) -> Result<()> {

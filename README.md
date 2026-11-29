@@ -1,6 +1,6 @@
-# Lufria Desktop Remote
+# Desktop Remote
 
-Aplikasi **Remote Desktop Host Windows 100% Rust** dalam **1 file `.exe` portable tunggal** (`LufriaRemoteHost.exe`) — tanpa dependency WebView2, tanpa `.dll` tambahan, dan sudah menanam `cloudflared` di dalamnya.
+Aplikasi **Remote Desktop Host Windows 100% Rust** dalam **1 file `.exe` portable tunggal** (`DesktopRemote.exe`) — tanpa dependency WebView2, tanpa `.dll` tambahan, dan sudah menanam `cloudflared` di dalamnya.
 
 ## Fitur Utama
 
@@ -13,7 +13,7 @@ Aplikasi **Remote Desktop Host Windows 100% Rust** dalam **1 file `.exe` portabl
 
 ## Cara Pakai Cepat (Windows)
 
-1. Unduh **`LufriaRemoteHost.exe`** dari halaman [Releases](https://github.com/Enricko/desktop-remote/releases).
+1. Unduh **`DesktopRemote.exe`** dari halaman [Releases](https://github.com/Enricko/desktop-remote/releases).
 2. Klik kanan → **Run as administrator** (sekali saja saat pertama kali untuk mengaktifkan Windows RDP & Firewall).
 3. Klik **"Aktifkan Windows RDP"** di dalam aplikasi agar port RDP `3389` dan Web Remote `8787` diizinkan di Windows Firewall.
 4. Buka Web Dashboard di `http://127.0.0.1:8787` (atau lewat IP LAN / Tailscale / Cloudflare Tunnel yang tampil di aplikasi).
@@ -26,19 +26,19 @@ Pastikan [Rust (`rustup`)](https://rustup.rs) sudah terpasang di Windows:
 ```powershell
 git clone https://github.com/Enricko/desktop-remote.git
 cd desktop-remote
-cargo build --release -p lufria-desktop
+cargo build --release -p desktop-remote
 ```
 
 Hasil single `.exe` akan berada di:
 ```text
-target\release\LufriaRemoteHost.exe
+target\release\DesktopRemote.exe
 ```
 
 ## Struktur Workspace
 
 - `crates/core` — Konfigurasi, SQLite + Argon2id, Audit Log, deteksi IP LAN & Tailscale, tunnel manager (`cloudflared` embedded), dan engine capture `LFT1` + input injection Win32.
 - `crates/server` — Web Portal Axum, WebSocket remote (`/ws/rdp`), QR code preview, dan generator file `.rdp`.
-- `crates/desktop` — Aplikasi Desktop Native Win32 (`LufriaRemoteHost.exe`) dengan System Tray & layout responsif.
+- `crates/desktop` — Aplikasi Desktop Native Win32 (`DesktopRemote.exe`) dengan System Tray & layout responsif.
 
 ## Rencana Pengembangan di Real PC
 

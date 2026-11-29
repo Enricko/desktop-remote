@@ -3,84 +3,117 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{{ config.device_name }} — Control Center</title>
+  <meta name="theme-color" content="#0b1120" />
+  <title>Pengaturan — {{ config.device_name }}</title>
   <style>
     :root {
-      --bg:#0b1120; --panel:#111827; --panel2:#0f172a; --border:#1f2937;
-      --text:#f8fafc; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --danger:#ef4444;
+      --bg:#0b1120; --panel:#111827; --panel2:#0f172a; --border:#1f2937; --line:#334155;
+      --text:#f1f5f9; --muted:#94a3b8; --accent:#3b82f6; --ok:#22c55e; --warn:#f59e0b; --danger:#ef4444;
     }
     * { box-sizing:border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
     body { margin:0; background:var(--bg); color:var(--text); min-height:100vh; }
-    header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:16px 24px; background:var(--panel); border-bottom:1px solid var(--border); position:sticky; top:0; z-index:10; }
-    .brand { display:flex; align-items:center; gap:12px; }
-    .logo { width:36px; height:36px; border-radius:10px; background:linear-gradient(135deg,#0284c7,#6366f1); display:flex; align-items:center; justify-content:center; font-weight:800; }
-    .brand h1 { margin:0; font-size:17px; }
-    .brand small { color:var(--muted); font-size:12px; }
-    .actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-    .btn { display:inline-flex; align-items:center; gap:6px; padding:9px 14px; border-radius:9px; border:1px solid #334155; background:#1e293b; color:var(--text); text-decoration:none; font-size:13px; font-weight:600; cursor:pointer; }
+    a { color:inherit; }
+
+    header { position:sticky; top:0; z-index:10; background:rgba(11,17,32,.92); backdrop-filter:blur(8px); border-bottom:1px solid var(--border); }
+    .head { max-width:1040px; margin:0 auto; display:flex; align-items:center; gap:12px; padding:12px 16px; }
+    .head h1 { margin:0; font-size:16px; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .head h1 small { display:block; font-size:12px; font-weight:400; color:var(--muted); }
+    .tabs { max-width:1040px; margin:0 auto; display:flex; gap:2px; padding:0 12px; overflow-x:auto; }
+    .tab { padding:10px 12px; border:none; border-bottom:2px solid transparent; background:none; color:var(--muted); font-size:14px; font-weight:600; cursor:pointer; white-space:nowrap; }
+    .tab.active { color:var(--text); border-bottom-color:var(--accent); }
+
+    .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:9px 14px; border-radius:9px; border:1px solid var(--line); background:#1e293b; color:var(--text); text-decoration:none; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; }
     .btn:hover { background:#334155; }
-    .btn-primary { background:linear-gradient(135deg,#0284c7,#2563eb); border-color:transparent; }
-    .btn-primary:hover { filter:brightness(1.08); }
+    .btn-primary { background:var(--accent); border-color:transparent; color:#fff; }
+    .btn-primary:hover { background:#2563eb; }
     .btn-ok { background:#15803d; border-color:transparent; }
-    .btn-danger { background:rgba(239,68,68,.15); border-color:rgba(239,68,68,.4); color:#fca5a5; }
+    .btn-ok:hover { background:#166534; }
+    .btn-danger { background:rgba(239,68,68,.12); border-color:rgba(239,68,68,.4); color:#fca5a5; }
+    .btn-danger:hover { background:rgba(239,68,68,.22); }
     .btn-sm { padding:6px 10px; font-size:12px; }
-    main { max-width:1180px; margin:0 auto; padding:22px; }
-    .flash { padding:12px 16px; border-radius:10px; margin-bottom:18px; font-size:14px; background:rgba(56,189,248,.12); border:1px solid rgba(56,189,248,.4); color:#bae6fd; }
-    .sim-banner { padding:11px 15px; border-radius:10px; margin-bottom:18px; font-size:13px; background:rgba(245,158,11,.12); border:1px solid rgba(245,158,11,.35); color:#fde68a; }
-    .stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:14px; margin-bottom:22px; }
-    .stat { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:16px; }
-    .stat .k { font-size:12px; color:var(--muted); margin-bottom:6px; }
-    .stat .v { font-size:15px; font-weight:700; display:flex; align-items:center; gap:8px; }
-    .dot { width:9px; height:9px; border-radius:999px; display:inline-block; flex-shrink:0; }
-    .dot.ok { background:var(--ok); }
-    .dot.warn { background:var(--warn); }
-    .dot.off { background:#64748b; }
-    .tabs { display:flex; gap:8px; margin-bottom:18px; border-bottom:1px solid var(--border); padding-bottom:10px; flex-wrap:wrap; }
-    .tab-btn { padding:9px 15px; border-radius:9px; border:1px solid transparent; background:transparent; color:var(--muted); font-weight:600; font-size:14px; cursor:pointer; }
-    .tab-btn.active { background:#1e293b; border-color:#334155; color:var(--text); }
+
+    main { max-width:1040px; margin:0 auto; padding:20px 16px 40px; }
+    .flash { padding:12px 14px; border-radius:10px; margin-bottom:16px; font-size:14px; background:rgba(59,130,246,.12); border:1px solid rgba(59,130,246,.4); color:#bfdbfe; }
     .section { display:none; }
     .section.active { display:block; }
-    .grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:18px; }
-    .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:20px; margin-bottom:18px; }
-    .card h2 { margin:0 0 6px; font-size:16px; }
-    .card p.sub { margin:0 0 14px; font-size:13px; color:var(--muted); }
-    label { display:block; font-size:12px; color:#cbd5e1; margin:10px 0 5px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:16px; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:18px; margin-bottom:16px; }
+    .grid .card { margin-bottom:0; }
+    .card h2 { margin:0 0 4px; font-size:15px; }
+    .card p.sub { margin:0 0 14px; font-size:13px; color:var(--muted); line-height:1.5; }
+
+    .status { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:16px; }
+    .st { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px 14px; }
+    .st .k { font-size:12px; color:var(--muted); margin-bottom:4px; }
+    .st .v { font-size:14px; font-weight:700; display:flex; align-items:center; gap:8px; }
+    .dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; background:#64748b; }
+    .dot.ok { background:var(--ok); } .dot.warn { background:var(--warn); }
+
+    .addr { margin-bottom:12px; }
+    .addr .k { font-size:12px; color:var(--muted); margin-bottom:4px; }
+    .addr .box { display:flex; gap:8px; align-items:center; background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:8px 8px 8px 12px; font-family:ui-monospace, Consolas, monospace; font-size:13px; }
+    .addr .box span { flex:1; word-break:break-all; }
+    .addr .box.empty span { color:var(--muted); font-family:system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .qr { background:#fff; padding:10px; border-radius:12px; width:fit-content; margin:4px 0 14px; }
+    .qr svg { display:block; width:150px; height:150px; }
+    ol.steps { padding-left:18px; margin:8px 0 14px; font-size:13px; color:#cbd5e1; line-height:1.7; }
+    details { margin-top:12px; font-size:13px; color:var(--muted); }
+    details summary { cursor:pointer; font-weight:600; }
+    details ul { margin:8px 0 0; padding-left:18px; line-height:1.6; }
+
+    label.f { display:block; font-size:13px; font-weight:600; color:#cbd5e1; margin:12px 0 5px; }
+    label.f small { font-weight:400; color:var(--muted); }
     input[type=text], input[type=password], input[type=number], select {
-      width:100%; padding:10px 12px; border-radius:9px; border:1px solid #334155; background:var(--panel2); color:var(--text); font-size:14px;
+      width:100%; padding:10px 12px; border-radius:9px; border:1px solid var(--line); background:var(--panel2); color:var(--text); font-size:14px; outline:none;
     }
-    .check { display:flex; align-items:center; gap:9px; margin-top:12px; font-size:13px; color:#e2e8f0; cursor:pointer; }
-    .check input { width:auto; }
-    .url-label { font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:10px 0 4px; font-weight:600; }
-    .url-box { display:flex; gap:8px; align-items:center; background:var(--panel2); border:1px solid #334155; border-radius:10px; padding:9px 12px; font-family:ui-monospace, monospace; font-size:13px; word-break:break-all; }
-    .qr-wrap { display:flex; align-items:center; justify-content:center; background:#fff; padding:12px; border-radius:12px; width:fit-content; margin:14px 0; }
-    ol.steps { padding-left:18px; margin:10px 0; font-size:13px; color:#cbd5e1; line-height:1.65; }
+    input:focus, select:focus { border-color:var(--accent); }
+    .check { display:flex; align-items:center; gap:10px; margin-top:12px; font-size:14px; cursor:pointer; }
+    .check input { width:16px; height:16px; accent-color:var(--accent); }
+    .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; }
+    hr { border:0; border-top:1px solid var(--border); margin:18px 0; }
+
+    .table-wrap { overflow-x:auto; }
     table { width:100%; border-collapse:collapse; font-size:13px; }
     th, td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--border); vertical-align:middle; }
     th { color:var(--muted); font-weight:600; font-size:12px; }
-    .pill { display:inline-block; padding:3px 8px; border-radius:999px; font-size:11px; font-weight:600; background:#1e293b; color:#cbd5e1; }
-    .pill.admin { background:rgba(56,189,248,.16); color:#7dd3fc; }
+    tr:last-child td { border-bottom:none; }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; background:#1e293b; color:#cbd5e1; }
+    .pill.admin { background:rgba(59,130,246,.16); color:#93c5fd; }
     .pill.ok { background:rgba(34,197,94,.16); color:#86efac; }
     .pill.danger { background:rgba(239,68,68,.16); color:#fca5a5; }
-    .row-actions { display:flex; gap:6px; flex-wrap:wrap; }
-    code { background:#0f172a; padding:2px 6px; border-radius:5px; font-size:12px; }
+    .row { display:flex; gap:6px; flex-wrap:wrap; }
+    .ua { max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }
+    code { background:var(--panel2); padding:1px 6px; border-radius:5px; font-size:12px; }
+    @media (max-width: 600px) {
+      .head { gap:8px; padding:10px 12px; }
+      .head .back-lbl { display:none; }
+      .grid { grid-template-columns:1fr; }
+      .st .v { font-size:13px; }
+    }
   </style>
 </head>
 <body>
   <header>
-    <div class="brand">
-      <div class="logo">LR</div>
-      <div>
-        <h1>{{ config.device_name }}</h1>
-        <small>Login sebagai <strong>{{ current_user.username }}</strong> ({{ current_user.role }}) · LAN: {{ diag.local_ip }}</small>
-      </div>
-    </div>
-    <div class="actions">
-      <a class="btn btn-primary" href="/remote">🖥️ Buka Web Remote</a>
-      <a class="btn" href="/api/download-rdp">⬇️ Download .rdp</a>
+    <div class="head">
+      <a class="btn btn-primary" href="/">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+        <span class="back-lbl">Kembali ke </span>Remote
+      </a>
+      <h1>Pengaturan<small>{{ config.device_name }} · {{ current_user.username }} ({{ current_user.role }})</small></h1>
       <form method="post" action="/logout" style="margin:0;">
         <button class="btn btn-danger" type="submit">Keluar</button>
       </form>
     </div>
+    <nav class="tabs">
+      <button class="tab" data-tab="access">Cara akses</button>
+      {% if current_user.role == "admin" %}
+      <button class="tab" data-tab="network">Jaringan &amp; host</button>
+      {% endif %}
+      <button class="tab" data-tab="users">Pengguna{% if sessions.len() > 0 %} ({{ sessions.len() }} aktif){% endif %}</button>
+      {% if current_user.role == "admin" %}
+      <button class="tab" data-tab="audit">Riwayat</button>
+      {% endif %}
+    </nav>
   </header>
 
   <main>
@@ -88,352 +121,286 @@
     <div class="flash">{{ flash }}</div>
     {% endif %}
 
-    {% if diag.simulation_mode %}
-    <div class="sim-banner">
-      <strong>Mode Simulasi Linux Aktif:</strong> Semua fitur Portal, User, Audit Log, Tunnel, QR, dan file <code>.rdp</code> aktif penuh.
-    </div>
-    {% endif %}
+    <!-- ═══ CARA AKSES ═══ -->
+    <section id="tab-access" class="section">
+      <div class="status">
+        <div class="st"><div class="k">Jaringan lokal (LAN)</div><div class="v"><span class="dot ok"></span>{{ diag.local_ip }}</div></div>
+        <div class="st"><div class="k">Tailscale VPN</div><div class="v">
+          {% match diag.tailscale_ip %}{% when Some with (ts) %}<span class="dot ok"></span>{{ ts }}{% when None %}<span class="dot"></span>Tidak terpasang{% endmatch %}
+        </div></div>
+        <div class="st"><div class="k">Cloudflare Tunnel</div><div class="v"><span class="dot {% if tunnel.running %}ok{% endif %}"></span>{% if tunnel.running %}Aktif{% else %}Tidak aktif{% endif %}</div></div>
+        <div class="st"><div class="k">Windows RDP (port {{ config.rdp_port }})</div><div class="v"><span class="dot {% if diag.rdp_port_open %}ok{% else %}warn{% endif %}"></span>{% if diag.rdp_port_open %}Aktif{% else %}Belum aktif{% endif %}</div></div>
+      </div>
 
-    <div class="stats">
-      <div class="stat">
-        <div class="k">IP Private LAN (Jaringan Sama)</div>
-        <div class="v"><span class="dot ok"></span> {{ diag.local_ip }}</div>
-      </div>
-      <div class="stat">
-        <div class="k">IP Private Tailscale VPN</div>
-        <div class="v">
-          {% match diag.tailscale_ip %}
-            {% when Some with (ts) %}<span class="dot ok"></span> {{ ts }}
-            {% when None %}<span class="dot off"></span> Belum Terpasang
-          {% endmatch %}
-        </div>
-      </div>
-      <div class="stat">
-        <div class="k">Windows RDP (:{{ config.rdp_port }})</div>
-        <div class="v">
-          <span class="dot {% if diag.rdp_port_open %}ok{% else %}warn{% endif %}"></span>
-          {% if diag.rdp_port_open %}Aktif{% else %}Belum Aktif{% endif %}
-        </div>
-      </div>
-      <div class="stat">
-        <div class="k">Cloudflare Tunnel &amp; Sesi</div>
-        <div class="v">
-          <span class="dot {% if tunnel.running %}ok{% else %}off{% endif %}"></span>
-          {% if tunnel.running %}Aktif{% else %}Off{% endif %} · {{ sessions.len() }} login
-        </div>
-      </div>
-    </div>
-
-    <div class="tabs">
-      <button class="tab-btn active" onclick="showTab('preview', this)">1. Preview Cara Akses</button>
-      <button class="tab-btn" onclick="showTab('setup', this)">2. Setup Jaringan &amp; Startup</button>
-      <button class="tab-btn" onclick="showTab('users', this)">3. Users &amp; Siapa yang Pakai</button>
-      <button class="tab-btn" onclick="showTab('audit', this)">4. Audit Log</button>
-    </div>
-
-    <!-- TAB 1: PREVIEW CARA AKSES -->
-    <section id="tab-preview" class="section active">
-      <div class="grid2">
+      <div class="grid">
         <div class="card">
-          <h2>🌐 Akses via Web Browser</h2>
-          <p class="sub">{{ preview.security_badge }}</p>
+          <h2>Buka dari browser</h2>
+          <p class="sub">Buka alamat ini di HP / laptop lain, lalu login. {{ preview.security_badge }}</p>
 
-          <div class="url-label">Alamat Utama (Aktif)</div>
-          <div class="url-box">
-            <span id="web-url" style="flex:1;">{{ preview.web_portal_url }}</span>
-            <button class="btn btn-sm" type="button" onclick="copyText('web-url')">Copy</button>
+          <div class="addr">
+            <div class="k">Alamat utama</div>
+            <div class="box"><span id="web-url">{{ preview.web_portal_url }}</span><button class="btn btn-sm" type="button" data-copy="web-url">Salin</button></div>
           </div>
-
-          <div class="url-label">IP Private LAN (Satu WiFi / Jaringan Sama)</div>
-          <div class="url-box">
-            <span id="lan-web-url" style="flex:1;">{{ preview.lan_web_url }}</span>
-            <button class="btn btn-sm" type="button" onclick="copyText('lan-web-url')">Copy</button>
+          <div class="addr">
+            <div class="k">Dari jaringan yang sama (WiFi / kabel)</div>
+            <div class="box"><span id="lan-web-url">{{ preview.lan_web_url }}</span><button class="btn btn-sm" type="button" data-copy="lan-web-url">Salin</button></div>
           </div>
-
-          <div class="url-label">IP Private Tailscale VPN (Akses Aman dari Luar)</div>
-          <div class="url-box">
+          <div class="addr">
+            <div class="k">Dari luar lewat Tailscale</div>
             {% match preview.tailscale_web_url %}
               {% when Some with (ts_url) %}
-                <span id="ts-web-url" style="flex:1;">{{ ts_url }}</span>
-                <button class="btn btn-sm" type="button" onclick="copyText('ts-web-url')">Copy</button>
+              <div class="box"><span id="ts-web-url">{{ ts_url }}</span><button class="btn btn-sm" type="button" data-copy="ts-web-url">Salin</button></div>
               {% when None %}
-                <span style="flex:1;color:var(--muted);">Tailscale belum terdeteksi di Windows ini</span>
+              <div class="box empty"><span>Tailscale belum terpasang di PC ini</span></div>
             {% endmatch %}
           </div>
-
-          <div class="qr-wrap">{{ preview.qr_svg|safe }}</div>
-          <a class="btn btn-primary" href="/remote">Buka Web Remote Sekarang</a>
+          <div class="k" style="font-size:12px;color:var(--muted);margin-bottom:6px;">Scan dari HP</div>
+          <div class="qr">{{ preview.qr_svg|safe }}</div>
         </div>
 
         <div class="card">
-          <h2>🖥️ Akses via RDP Native (Windows / HP)</h2>
-          <p class="sub">{{ preview.security_note }}</p>
+          <h2>Remote Desktop Windows (RDP)</h2>
+          <p class="sub">Alternatif untuk aplikasi Remote Desktop bawaan Windows / Microsoft Remote Desktop di HP. {{ preview.security_note }}</p>
 
-          <div class="url-label">RDP Jaringan LAN Sama (WiFi / Kabel)</div>
-          <div class="url-box">
-            <span id="lan-rdp" style="flex:1;">{{ preview.lan_rdp_address }}</span>
-            <button class="btn btn-sm" type="button" onclick="copyText('lan-rdp')">Copy</button>
+          <div class="addr">
+            <div class="k">Jaringan yang sama</div>
+            <div class="box"><span id="lan-rdp">{{ preview.lan_rdp_address }}</span><button class="btn btn-sm" type="button" data-copy="lan-rdp">Salin</button></div>
           </div>
-
-          <div class="url-label">RDP via Tailscale VPN</div>
-          <div class="url-box">
+          <div class="addr">
+            <div class="k">Lewat Tailscale</div>
             {% match preview.tailscale_rdp_address %}
               {% when Some with (ts_rdp) %}
-                <span id="ts-rdp" style="flex:1;">{{ ts_rdp }}</span>
-                <button class="btn btn-sm" type="button" onclick="copyText('ts-rdp')">Copy</button>
+              <div class="box"><span id="ts-rdp">{{ ts_rdp }}</span><button class="btn btn-sm" type="button" data-copy="ts-rdp">Salin</button></div>
               {% when None %}
-                <span style="flex:1;color:var(--muted);">Install &amp; login Tailscale untuk mendapatkan IP 100.x.y.z</span>
+              <div class="box empty"><span>Pasang &amp; login Tailscale untuk alamat 100.x.y.z</span></div>
             {% endmatch %}
           </div>
 
           <ol class="steps">
-            {% for step in preview.steps_rdp_native %}
-            <li>{{ step }}</li>
-            {% endfor %}
+            {% for step in preview.steps_rdp_native %}<li>{{ step }}</li>{% endfor %}
           </ol>
-          <div class="row-actions" style="margin-top:14px;">
-            <a class="btn btn-ok" href="/api/download-rdp">⬇️ Download File .rdp</a>
-          </div>
-          <div style="margin-top:18px; padding:12px; background:var(--panel2); border-radius:10px; border:1px solid var(--border); font-size:12px; color:var(--muted);">
-            <strong>Catatan Diagnostik:</strong>
-            <ul style="margin:6px 0 0; padding-left:16px;">
-              {% for note in diag.notes %}
-              <li>{{ note }}</li>
-              {% endfor %}
-            </ul>
-          </div>
+          <a class="btn btn-ok" href="/api/download-rdp">Unduh file .rdp</a>
+
+          {% if !diag.notes.is_empty() %}
+          <details>
+            <summary>Catatan diagnostik</summary>
+            <ul>{% for note in diag.notes %}<li>{{ note }}</li>{% endfor %}</ul>
+          </details>
+          {% endif %}
         </div>
       </div>
     </section>
 
-    <!-- TAB 2: SETUP JARINGAN & STARTUP -->
-    <section id="tab-setup" class="section">
-      {% if current_user.role == "admin" %}
-      <div class="grid2">
+    <!-- ═══ JARINGAN & HOST (admin) ═══ -->
+    {% if current_user.role == "admin" %}
+    <section id="tab-network" class="section">
+      <div class="grid">
         <div class="card">
-          <h2>⚙️ Konfigurasi Jaringan &amp; Host</h2>
-          <p class="sub">Atur domain, Cloudflare Tunnel, IP Private/Public, Startup, dan Anti-Sleep.</p>
+          <h2>Pengaturan host</h2>
+          <p class="sub">Nama perangkat, cara akses dari internet, dan perilaku saat Windows menyala.</p>
           <form method="post" action="/admin/config">
-            <label>Nama Perangkat Host</label>
+            <label class="f">Nama perangkat</label>
             <input type="text" name="device_name" value="{{ config.device_name }}" required />
 
-            <label>Mode Jaringan</label>
+            <label class="f">Cara akses dari luar rumah / kantor</label>
             <select name="network_mode">
-              <option value="cloudflare_tunnel" {% if network_mode_str == "cloudflare_tunnel" %}selected{% endif %}>Cloudflare Tunnel (Rekomendasi — HTTPS otomatis, tanpa buka port)</option>
-              <option value="public_domain" {% if network_mode_str == "public_domain" %}selected{% endif %}>Domain / IP Public (Reverse Proxy + TLS)</option>
-              <option value="private_vpn" {% if network_mode_str == "private_vpn" %}selected{% endif %}>IP Private / LAN / Tailscale VPN</option>
+              <option value="private_vpn" {% if network_mode_str == "private_vpn" %}selected{% endif %}>Jaringan lokal / Tailscale VPN (paling sederhana)</option>
+              <option value="cloudflare_tunnel" {% if network_mode_str == "cloudflare_tunnel" %}selected{% endif %}>Cloudflare Tunnel (HTTPS otomatis, tanpa buka port)</option>
+              <option value="public_domain" {% if network_mode_str == "public_domain" %}selected{% endif %}>Domain / IP publik sendiri</option>
             </select>
 
-            <label>Domain Publik Web Portal</label>
-            <input type="text" name="public_domain" value="{{ config.public_domain }}" placeholder="window.lufria.tech" />
+            <label class="f">Domain publik <small>(opsional)</small></label>
+            <input type="text" name="public_domain" value="{{ config.public_domain }}" placeholder="remote.domainanda.com" />
 
-            <label>IP / Host untuk RDP Native (kosongkan untuk otomatis pakai Tailscale/LAN)</label>
-            <input type="text" name="rdp_host_hint" value="{{ config.rdp_host_hint }}" placeholder="{{ diag.local_ip }}" />
+            <label class="f">Token Cloudflare Tunnel <small>(opsional, dari Cloudflare Zero Trust)</small></label>
+            <input type="password" name="cloudflare_token" value="{{ config.cloudflare_token }}" placeholder="eyJhIjoi..." autocomplete="off" />
 
-            <label>Port RDP Lokal Windows</label>
-            <input type="number" name="rdp_port" value="{{ config.rdp_port }}" />
+            <details>
+              <summary>Lanjutan (RDP)</summary>
+              <label class="f">Alamat untuk RDP <small>(kosongkan = otomatis)</small></label>
+              <input type="text" name="rdp_host_hint" value="{{ config.rdp_host_hint }}" placeholder="{{ diag.local_ip }}" />
+              <label class="f">Port RDP</label>
+              <input type="number" name="rdp_port" value="{{ config.rdp_port }}" />
+            </details>
 
-            <label>Cloudflare Tunnel Token (Opsional — dari Cloudflare Zero Trust)</label>
-            <input type="password" name="cloudflare_token" value="{{ config.cloudflare_token }}" placeholder="eyJhIjoi..." />
+            <label class="check"><input type="checkbox" name="use_https" value="1" {% if config.use_https %}checked{% endif %} /> Pakai HTTPS di link akses</label>
+            <label class="check"><input type="checkbox" name="auto_start" value="1" {% if config.auto_start %}checked{% endif %} /> Jalankan otomatis saat Windows menyala</label>
+            <label class="check"><input type="checkbox" name="prevent_sleep" value="1" {% if config.prevent_sleep %}checked{% endif %} /> Cegah PC tidur (sleep) saat remote aktif</label>
 
-            <label class="check">
-              <input type="checkbox" name="use_https" value="1" {% if config.use_https %}checked{% endif %} />
-              Gunakan HTTPS pada link pratinjau
-            </label>
-            <label class="check">
-              <input type="checkbox" name="auto_start" value="1" {% if config.auto_start %}checked{% endif %} />
-              Jalankan otomatis saat Windows Startup
-            </label>
-            <label class="check">
-              <input type="checkbox" name="prevent_sleep" value="1" {% if config.prevent_sleep %}checked{% endif %} />
-              Cegah laptop masuk mode Sleep saat host aktif (Anti-Sleep)
-            </label>
-
-            <div style="margin-top:16px;">
-              <button class="btn btn-primary" type="submit">💾 Simpan Konfigurasi</button>
-            </div>
+            <div class="actions"><button class="btn btn-primary" type="submit">Simpan</button></div>
           </form>
         </div>
 
         <div class="card">
-          <h2>🚀 Kontrol Tunnel &amp; Sistem Windows</h2>
-          <p class="sub">Status Tunnel: <strong>{{ tunnel.message }}</strong></p>
-          <div class="row-actions" style="margin-bottom:18px;">
-            <form method="post" action="/admin/tunnel/start" style="margin:0;">
-              <button class="btn btn-ok" type="submit">▶️ Start Cloudflare Tunnel</button>
-            </form>
-            <form method="post" action="/admin/tunnel/stop" style="margin:0;">
-              <button class="btn btn-danger" type="submit">⏹️ Stop Tunnel</button>
-            </form>
+          <h2>Cloudflare Tunnel</h2>
+          <p class="sub">Status: <strong>{{ tunnel.message }}</strong></p>
+          <div class="row">
+            <form method="post" action="/admin/tunnel/start" style="margin:0;"><button class="btn btn-ok" type="submit">Mulai tunnel</button></form>
+            <form method="post" action="/admin/tunnel/stop" style="margin:0;"><button class="btn btn-danger" type="submit">Hentikan tunnel</button></form>
           </div>
-
-          <hr style="border:0; border-top:1px solid var(--border); margin:18px 0;" />
-
-          <h2>🪟 Quick Action Windows Host</h2>
-          <p class="sub">Aktifkan Remote Desktop &amp; aturan Firewall Windows dalam 1 klik (Run as Administrator).</p>
-          <form method="post" action="/admin/windows/enable-rdp">
-            <button class="btn" type="submit">⚡ Aktifkan Windows RDP &amp; Firewall</button>
-          </form>
+          <hr />
+          <h2>Remote Desktop Windows</h2>
+          <p class="sub">Aktifkan fitur Remote Desktop &amp; izin firewall Windows dalam 1 klik (butuh hak Administrator).</p>
+          <form method="post" action="/admin/windows/enable-rdp" style="margin:0;"><button class="btn" type="submit">Aktifkan RDP &amp; firewall</button></form>
         </div>
       </div>
-      {% else %}
-      <div class="card">
-        <h2>Akses Terbatas</h2>
-        <p class="sub">Hanya akun dengan role <code>admin</code> yang dapat mengubah konfigurasi host.</p>
-      </div>
-      {% endif %}
     </section>
+    {% endif %}
 
-    <!-- TAB 3: USERS & ACTIVE SESSIONS -->
+    <!-- ═══ PENGGUNA ═══ -->
     <section id="tab-users" class="section">
       <div class="card">
-        <h2>🟢 Siapa yang Sedang Terhubung Sekarang ({{ sessions.len() }})</h2>
-        <p class="sub">Pantau perangkat yang sedang login dan putuskan sesi kapan saja.</p>
-        <table>
-          <thead>
-            <tr>
-              <th>User</th>
-              <th>IP Asal</th>
-              <th>Perangkat / Browser</th>
-              <th>Login Sejak</th>
-              <th>Aksi</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for s in sessions %}
-            <tr>
-              <td><strong>{{ s.username }}</strong> <span class="pill {% if s.role == "admin" %}admin{% endif %}">{{ s.role }}</span></td>
-              <td><code>{{ s.ip_address }}</code></td>
-              <td style="max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ s.user_agent }}</td>
-              <td>{{ s.created_at }}</td>
-              <td>
-                {% if current_user.role == "admin" %}
-                <form method="post" action="/admin/sessions/kick" style="margin:0;">
-                  <input type="hidden" name="token" value="{{ s.token }}" />
-                  <button class="btn btn-danger btn-sm" type="submit">Kick</button>
-                </form>
-                {% endif %}
-              </td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-
-      {% if current_user.role == "admin" %}
-      <div class="grid2">
-        <div class="card">
-          <h2>👥 Daftar User</h2>
-          <p class="sub">Setiap orang yang memakai remote sebaiknya punya akun sendiri agar terlacak di Audit Log.</p>
+        <h2>Sedang terhubung ({{ sessions.len() }})</h2>
+        <p class="sub">Perangkat yang sedang login. Putuskan jika tidak dikenal.</p>
+        <div class="table-wrap">
           <table>
-            <thead>
-              <tr><th>Username</th><th>Role</th><th>Status</th><th>Aksi</th></tr>
-            </thead>
+            <thead><tr><th>Pengguna</th><th>IP</th><th>Perangkat</th><th>Sejak</th><th></th></tr></thead>
             <tbody>
-              {% for u in users %}
+              {% for s in sessions %}
               <tr>
-                <td><strong>{{ u.username }}</strong><br/><small style="color:var(--muted)">{{ u.display_name }}</small></td>
-                <td><span class="pill {% if u.role == "admin" %}admin{% endif %}">{{ u.role }}</span></td>
+                <td><strong>{{ s.username }}</strong>{% if s.token == current_user.token %} <span class="pill ok">Anda</span>{% endif %}</td>
+                <td><code>{{ s.ip_address }}</code></td>
+                <td><div class="ua" title="{{ s.user_agent }}">{{ s.user_agent }}</div></td>
+                <td style="white-space:nowrap;" data-time="{{ s.created_at }}">{{ s.created_at }}</td>
                 <td>
-                  {% if u.enabled %}<span class="pill ok">Aktif</span>{% else %}<span class="pill danger">Nonaktif</span>{% endif %}
-                </td>
-                <td>
-                  <div class="row-actions">
-                    <form method="post" action="/admin/users/toggle" style="margin:0;">
-                      <input type="hidden" name="user_id" value="{{ u.id }}" />
-                      <input type="hidden" name="enabled" value="{% if u.enabled %}0{% else %}1{% endif %}" />
-                      <button class="btn btn-sm" type="submit">{% if u.enabled %}Nonaktifkan{% else %}Aktifkan{% endif %}</button>
-                    </form>
-                    {% if u.username != current_user.username %}
-                    <form method="post" action="/admin/users/delete" style="margin:0;">
-                      <input type="hidden" name="user_id" value="{{ u.id }}" />
-                      <button class="btn btn-danger btn-sm" type="submit">Hapus</button>
-                    </form>
-                    {% endif %}
-                  </div>
+                  {% if current_user.role == "admin" && s.token != current_user.token %}
+                  <form method="post" action="/admin/sessions/kick" style="margin:0;">
+                    <input type="hidden" name="token" value="{{ s.token }}" />
+                    <button class="btn btn-danger btn-sm" type="submit">Putuskan</button>
+                  </form>
+                  {% endif %}
                 </td>
               </tr>
               {% endfor %}
             </tbody>
           </table>
         </div>
+      </div>
+
+      {% if current_user.role == "admin" %}
+      <div class="grid">
+        <div class="card">
+          <h2>Daftar akun</h2>
+          <p class="sub">Beri tiap orang akun sendiri agar aktivitasnya tercatat.</p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Akun</th><th>Status</th><th></th></tr></thead>
+              <tbody>
+                {% for u in users %}
+                <tr>
+                  <td><strong>{{ u.username }}</strong> <span class="pill {% if u.role == "admin" %}admin{% endif %}">{{ u.role }}</span><br/><small style="color:var(--muted)">{{ u.display_name }}</small></td>
+                  <td>{% if u.enabled %}<span class="pill ok">Aktif</span>{% else %}<span class="pill danger">Nonaktif</span>{% endif %}</td>
+                  <td>
+                    {% if u.username != current_user.username %}
+                    <div class="row">
+                      <form method="post" action="/admin/users/toggle" style="margin:0;">
+                        <input type="hidden" name="user_id" value="{{ u.id }}" />
+                        <input type="hidden" name="enabled" value="{% if u.enabled %}0{% else %}1{% endif %}" />
+                        <button class="btn btn-sm" type="submit">{% if u.enabled %}Nonaktifkan{% else %}Aktifkan{% endif %}</button>
+                      </form>
+                      <form method="post" action="/admin/users/delete" style="margin:0;" onsubmit="return confirm('Hapus akun {{ u.username }}?');">
+                        <input type="hidden" name="user_id" value="{{ u.id }}" />
+                        <button class="btn btn-danger btn-sm" type="submit">Hapus</button>
+                      </form>
+                    </div>
+                    {% endif %}
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
 
         <div class="card">
-          <h2>➕ Tambah User Baru / Ganti Password</h2>
-          <p class="sub">Buat akun baru untuk teman, teknisi, atau perangkat lain.</p>
-          <form method="post" action="/admin/users/create">
-            <label>Username</label>
-            <input type="text" name="username" placeholder="budi" required />
-            <label>Nama Lengkap</label>
-            <input type="text" name="display_name" placeholder="Budi Santoso" required />
-            <label>Password</label>
-            <input type="password" name="password" placeholder="minimal 4 karakter" required />
-            <label>Role</label>
-            <select name="role">
-              <option value="user">User (Hanya Remote &amp; Preview)</option>
-              <option value="admin">Admin (Kontrol Penuh Host)</option>
-            </select>
-            <div style="margin-top:14px;">
-              <button class="btn btn-primary" type="submit">Buat Akun</button>
-            </div>
-          </form>
-
-          <hr style="border:0; border-top:1px solid var(--border); margin:18px 0;" />
-
+          <h2>Ganti password</h2>
           <form method="post" action="/admin/users/password">
-            <label>Ganti Password User</label>
+            <label class="f">Akun</label>
             <select name="user_id">
-              {% for u in users %}
-              <option value="{{ u.id }}">{{ u.username }} ({{ u.display_name }})</option>
-              {% endfor %}
+              {% for u in users %}<option value="{{ u.id }}" {% if u.username == current_user.username %}selected{% endif %}>{{ u.username }} ({{ u.display_name }})</option>{% endfor %}
             </select>
-            <label>Password Baru</label>
-            <input type="password" name="new_password" placeholder="Password baru" required />
-            <div style="margin-top:12px;">
-              <button class="btn" type="submit">Update Password</button>
-            </div>
+            <label class="f">Password baru</label>
+            <input type="password" name="new_password" required autocomplete="new-password" />
+            <div class="actions"><button class="btn btn-primary" type="submit">Simpan password</button></div>
+          </form>
+          <hr />
+          <h2>Tambah akun</h2>
+          <form method="post" action="/admin/users/create">
+            <label class="f">Username</label>
+            <input type="text" name="username" placeholder="budi" required autocapitalize="none" />
+            <label class="f">Nama</label>
+            <input type="text" name="display_name" placeholder="Budi Santoso" required />
+            <label class="f">Password</label>
+            <input type="password" name="password" placeholder="minimal 4 karakter" required autocomplete="new-password" />
+            <label class="f">Hak akses</label>
+            <select name="role">
+              <option value="user">Pengguna — hanya remote</option>
+              <option value="admin">Admin — bisa ubah pengaturan</option>
+            </select>
+            <div class="actions"><button class="btn btn-primary" type="submit">Buat akun</button></div>
           </form>
         </div>
       </div>
       {% endif %}
     </section>
 
-    <!-- TAB 4: AUDIT LOG -->
+    <!-- ═══ RIWAYAT (admin) ═══ -->
+    {% if current_user.role == "admin" %}
     <section id="tab-audit" class="section">
       <div class="card">
-        <h2>📜 Riwayat Akses &amp; Audit Log</h2>
-        <p class="sub">Mencatat seluruh percobaan login, pembukaan sesi Web Remote, dan perubahan konfigurasi.</p>
-        <table>
-          <thead>
-            <tr><th>Waktu (UTC)</th><th>User</th><th>Aksi</th><th>IP</th><th>Detail</th></tr>
-          </thead>
-          <tbody>
-            {% for log in logs %}
-            <tr>
-              <td style="white-space:nowrap;">{{ log.created_at }}</td>
-              <td><strong>{{ log.username }}</strong></td>
-              <td><span class="pill">{{ log.action }}</span></td>
-              <td><code>{{ log.ip_address }}</code></td>
-              <td>{{ log.detail }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
+        <h2>Riwayat aktivitas</h2>
+        <p class="sub">50 aktivitas terakhir: login, sesi remote, dan perubahan pengaturan (waktu lokal).</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Waktu</th><th>Pengguna</th><th>Aktivitas</th><th>IP</th><th>Detail</th></tr></thead>
+            <tbody>
+              {% for log in logs %}
+              <tr>
+                <td style="white-space:nowrap;" data-time="{{ log.created_at }}">{{ log.created_at }}</td>
+                <td><strong>{{ log.username }}</strong></td>
+                <td><span class="pill">{{ log.action }}</span></td>
+                <td><code>{{ log.ip_address }}</code></td>
+                <td>{{ log.detail }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
+    {% endif %}
   </main>
 
   <script>
-    function showTab(name, btn) {
-      document.querySelectorAll('.section').forEach(el => el.classList.remove('active'));
-      document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
-      document.getElementById('tab-' + name).classList.add('active');
-      btn.classList.add('active');
+    const tabs = [...document.querySelectorAll('.tab')];
+    function showTab(name) {
+      if (!document.getElementById('tab-' + name)) name = 'access';
+      document.querySelectorAll('.section').forEach((s) => s.classList.toggle('active', s.id === 'tab-' + name));
+      tabs.forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+      history.replaceState(null, '', location.pathname + location.search + '#' + name);
     }
-    function copyText(id) {
-      const text = document.getElementById(id).textContent.trim();
-      navigator.clipboard.writeText(text).then(() => alert('Disalin: ' + text));
-    }
+    tabs.forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
+    // Setelah menyimpan form, kembali ke tab terakhir
+    document.querySelectorAll('form').forEach((f) => f.addEventListener('submit', () => {
+      try { sessionStorage.setItem('dr_tab', location.hash.slice(1)); } catch (_) {}
+    }));
+    let start = location.hash.slice(1);
+    if (!start) { try { start = sessionStorage.getItem('dr_tab') || ''; sessionStorage.removeItem('dr_tab'); } catch (_) {} }
+    showTab(start || 'access');
+    window.addEventListener('hashchange', () => showTab(location.hash.slice(1)));
+
+    // Tampilkan waktu dalam zona waktu perangkat ini
+    document.querySelectorAll('[data-time]').forEach((el) => {
+      const d = new Date(el.dataset.time);
+      if (!isNaN(d)) el.textContent = d.toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    });
+    document.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => {
+      const text = document.getElementById(b.dataset.copy).textContent.trim();
+      navigator.clipboard.writeText(text).then(() => {
+        const old = b.textContent; b.textContent = 'Tersalin ✓';
+        setTimeout(() => { b.textContent = old; }, 1500);
+      }).catch(() => prompt('Salin alamat ini:', text));
+    }));
   </script>
 </body>
 </html>

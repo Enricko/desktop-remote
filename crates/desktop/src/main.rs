@@ -1,12 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use lufria_core::CoreState;
-use std::sync::Arc;
+use desktop_remote_core::CoreState;
 use tracing_subscriber::EnvFilter;
+
+pub const APP_NAME: &str = "Desktop Remote";
+
+#[cfg(target_os = "windows")]
+mod update;
 
 #[cfg(target_os = "windows")]
 mod win_gui {
-    use lufria_core::{
+    use super::APP_NAME;
+    use crate::update::{self, UpdateInfo, CURRENT_VERSION};
+    use desktop_remote_core::{
         config::NetworkMode,
         platform::{self, HostDiagnostics},
         preview, CoreState,
@@ -14,112 +20,296 @@ mod win_gui {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr::{null, null_mut};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::Duration;
     use tokio::runtime::Handle;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateFontW, CreateSolidBrush, GetStockObject, InvalidateRect, SetBkMode, SetTextColor,
-        COLOR_WINDOW, DEFAULT_CHARSET, DEFAULT_GUI_FONT, DEFAULT_PITCH, FW_BOLD, FW_NORMAL,
-        FW_SEMIBOLD, HBRUSH, HDC, OUT_DEFAULT_PRECIS, TRANSPARENT,
+        BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint,
+        FillRect, GetDC, GetDeviceCaps, GetStockObject, RedrawWindow, ReleaseDC, RoundRect,
+        SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, DEFAULT_CHARSET,
+        DEFAULT_GUI_FONT, DEFAULT_PITCH, DT_CENTER, DT_SINGLELINE, DT_VCENTER, FW_BOLD, FW_NORMAL,
+        FW_SEMIBOLD, HBRUSH, HDC, LOGPIXELSX, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID,
+        RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, TRANSPARENT,
+    };
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows_sys::Win32::UI::Controls::{
+        DRAWITEMSTRUCT, EM_SETCUEBANNER, ODS_DISABLED, ODS_SELECTED,
+    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows_sys::Win32::UI::Shell::{
-        ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
-        NOTIFYICONDATAW,
+        ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO,
+        NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-        DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetMessageW,
-        GetWindowTextLengthW, GetWindowTextW, LoadCursorW, LoadIconW, MessageBoxW, MoveWindow,
-        PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow, SetTimer,
-        SetWindowTextW, ShowWindow, TrackPopupMenu, TranslateMessage, BM_GETCHECK, BM_SETCHECK,
-        BS_AUTOCHECKBOX, BS_GROUPBOX, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL,
-        CBS_DROPDOWNLIST, CW_USEDEFAULT, ES_AUTOHSCROLL, ES_MULTILINE, ES_PASSWORD, ES_READONLY,
-        IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MF_SEPARATOR,
-        MF_STRING, MINMAXINFO, MSG, SW_HIDE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-        WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORSTATIC, WM_DESTROY,
-        WM_GETMINMAXINFO, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_SETFONT, WM_SIZE, WM_TIMER,
-        WNDCLASSW, WS_BORDER, WS_CHILD, WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP,
-        WS_VISIBLE, WS_VSCROLL,
+        DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetMessageW, GetSystemMetrics,
+        GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, KillTimer, LoadCursorW, LoadIconW,
+        LoadImageW, MessageBoxW, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
+        SetForegroundWindow, SetTimer, SetWindowTextW, ShowWindow, TrackPopupMenu,
+        TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_OWNERDRAW, BS_PUSHBUTTON,
+        CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CW_USEDEFAULT,
+        ES_AUTOHSCROLL, ES_PASSWORD, IDC_ARROW, IDI_APPLICATION, IDYES, IMAGE_ICON,
+        LR_DEFAULTCOLOR, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK,
+        MB_YESNO, MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG, SM_CXSMICON, SM_CYFULLSCREEN,
+        SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP,
+        WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM,
+        WM_GETMINMAXINFO, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SETFONT,
+        WM_SIZE, WM_TIMER, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
+        WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VSCROLL,
     };
 
-    const WINDOW_CLASS: &str = "LufriaRemoteHostWindow";
+    // ───────────────────────── Konstanta ─────────────────────────
+
+    const WINDOW_CLASS: &str = "DesktopRemoteWindow";
     const WM_TRAYICON: u32 = WM_APP + 1;
     const TIMER_REFRESH: usize = 1;
+    const TIMER_COPY_RESET: usize = 2;
+    const TIMER_UPDATE: usize = 3;
+    const TIMER_UPDATE_FIRST: usize = 4;
+    /// Cek update berkala tiap 6 jam
+    const UPDATE_INTERVAL_MS: u32 = 6 * 60 * 60 * 1000;
 
+    // Pesan dari thread latar (cek/unduh update) ke jendela utama
+    const WM_UPDATE_RESULT: u32 = WM_APP + 2;
+    const WM_UPDATE_PROGRESS: u32 = WM_APP + 3;
+    const WM_UPDATE_DONE: u32 = WM_APP + 4;
+
+    // Ukuran dalam satuan "logis" (96 DPI) — otomatis diskalakan sesuai DPI layar
     const MIN_W: i32 = 760;
-    const MIN_H: i32 = 660;
+    const MIN_H: i32 = 690;
+    const START_W: i32 = 840;
+    const START_H: i32 = 710;
 
-    // Control IDs
-    const ID_BTN_OPEN_WEB: usize = 1001;
-    const ID_BTN_SAVE: usize = 1002;
-    const ID_BTN_START_TUNNEL: usize = 1003;
-    const ID_BTN_STOP_TUNNEL: usize = 1004;
-    const ID_BTN_ENABLE_RDP: usize = 1005;
-    const ID_BTN_EXPORT_RDP: usize = 1006;
-    const ID_BTN_MINIMIZE_TRAY: usize = 1007;
-    const ID_BTN_ADD_USER: usize = 1008;
-    const ID_BTN_REFRESH_NET: usize = 1009;
+    const SS_NOPREFIX: u32 = 0x0080;
+    const SS_CENTERIMAGE: u32 = 0x0200;
+    const SS_ENDELLIPSIS: u32 = 0x4000;
+
+    const TAB_HOME: usize = 0;
+    const TAB_SETTINGS: usize = 1;
+    const TAB_USERS: usize = 2;
+
+    // ID kontrol
+    const ID_NAV_HOME: usize = 1001;
+    const ID_NAV_SETTINGS: usize = 1002;
+    const ID_NAV_USERS: usize = 1003;
+    const ID_BTN_OPEN_WEB: usize = 1010;
+    const ID_BTN_TRAY: usize = 1011;
+    const ID_BTN_SERVICE: usize = 1012;
+    const ID_BTN_CHECK_UPDATE: usize = 1013;
+    const ID_BTN_DO_UPDATE: usize = 1014;
+    const ID_BTN_ENABLE_RDP: usize = 1020;
+    const ID_BTN_COPY_LAN: usize = 1021;
+    const ID_BTN_COPY_TS: usize = 1022;
+    const ID_BTN_COPY_PUB: usize = 1023;
+    const ID_BTN_EXPORT_RDP: usize = 1024;
+    const ID_CMB_MODE: usize = 1030;
+    const ID_BTN_TUNNEL_START: usize = 1031;
+    const ID_BTN_TUNNEL_STOP: usize = 1032;
+    const ID_BTN_SAVE: usize = 1033;
+    const ID_BTN_ADD_USER: usize = 1040;
+    const ID_BTN_CHANGE_PW: usize = 1041;
 
     const ID_TRAY_SHOW: usize = 2001;
     const ID_TRAY_WEB: usize = 2002;
     const ID_TRAY_QUIT: usize = 2003;
+    const ID_TRAY_TOGGLE: usize = 2004;
+
+    const MODE_LOCAL: usize = 0;
+    const MODE_CLOUDFLARE: usize = 1;
+    const MODE_DOMAIN: usize = 2;
 
     const fn rgb(r: u8, g: u8, b: u8) -> u32 {
         (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
     }
 
-    const CLR_BG: u32 = rgb(244, 246, 250);
-    const CLR_TEXT: u32 = rgb(15, 23, 42);
-    const CLR_MUTED: u32 = rgb(71, 85, 105);
+    // Palet warna
+    const CLR_BG: u32 = rgb(243, 244, 246);
+    const CLR_CARD: u32 = rgb(255, 255, 255);
+    const CLR_BORDER: u32 = rgb(226, 232, 240);
+    const CLR_FIELD: u32 = rgb(248, 250, 252);
+    const CLR_TEXT: u32 = rgb(17, 24, 39);
+    const CLR_MUTED: u32 = rgb(100, 116, 139);
+    const CLR_ACCENT: u32 = rgb(37, 99, 235);
+    const CLR_ACCENT_DARK: u32 = rgb(29, 78, 216);
+    const CLR_NAV_PRESSED: u32 = rgb(229, 231, 235);
+    const CLR_DISABLED: u32 = rgb(203, 213, 225);
+    const CLR_GREEN: u32 = rgb(22, 163, 74);
+    const CLR_AMBER: u32 = rgb(217, 119, 6);
+    const CLR_RED: u32 = rgb(220, 38, 38);
+    const CLR_RED_DARK: u32 = rgb(185, 28, 28);
+    const CLR_GREEN_DARK: u32 = rgb(21, 128, 61);
+
+    // ───────────────────────── State global UI ─────────────────────────
+
+    static DPI: AtomicI32 = AtomicI32::new(96);
+    static TAB: AtomicUsize = AtomicUsize::new(TAB_HOME);
+    static MODE: AtomicUsize = AtomicUsize::new(MODE_LOCAL);
+    static RDP_OK: AtomicBool = AtomicBool::new(false);
+    static DEFAULT_PW: AtomicBool = AtomicBool::new(false);
+    static TRAY_HINT_SHOWN: AtomicBool = AtomicBool::new(false);
+    static REFRESH_TICK: AtomicU32 = AtomicU32::new(0);
+    /// Layanan remote (server web + tunnel) sedang berjalan
+    static SERVICE_ON: AtomicBool = AtomicBool::new(false);
+    static SERVER_TASK: Mutex<Option<tokio::task::JoinHandle<()>>> = Mutex::new(None);
+    /// Ada versi baru di GitHub
+    static UPDATE_AVAIL: AtomicBool = AtomicBool::new(false);
+    static UPDATE_BUSY: AtomicBool = AtomicBool::new(false);
+    static UPDATE_NOTIFIED: AtomicBool = AtomicBool::new(false);
+    static UPDATE_INFO: Mutex<Option<UpdateInfo>> = Mutex::new(None);
+    static UPDATE_ERR: Mutex<String> = Mutex::new(String::new());
+    static FOOTER_MSG: Mutex<String> = Mutex::new(String::new());
+
+    /// Skala dari satuan logis (96 DPI) ke piksel fisik
+    fn sc(v: i32) -> i32 {
+        v * DPI.load(Ordering::Relaxed) / 96
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        /// Teks / tombol di latar abu-abu (header, footer)
+        OnGray,
+        /// Teks redup di latar abu-abu
+        MutedGray,
+        /// Teks normal di dalam kartu putih
+        Card,
+        /// Teks redup di dalam kartu putih
+        CardMuted,
+        /// Teks status berwarna (hijau/kuning) di kartu
+        Value,
+        /// Teks status berwarna di latar abu-abu
+        ValueGray,
+        /// Kolom teks read-only (alamat yang bisa disalin)
+        Field,
+        /// Kontrol biasa (tombol, checkbox, input) di dalam kartu
+        Ctrl,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Cond {
+        Always,
+        /// Hanya tampil di mode Cloudflare Tunnel
+        Cloudflare,
+        /// Tampil di mode Cloudflare atau Domain sendiri
+        NotLocal,
+        /// Hanya tampil jika Windows RDP belum aktif
+        RdpOff,
+        /// Hanya tampil jika ada update
+        UpdateAvail,
+        /// Hanya tampil jika tidak ada update
+        NoUpdate,
+    }
+
+    struct Entry {
+        h: isize,
+        kind: Kind,
+        /// None = tampil di semua tab
+        tab: Option<usize>,
+        cond: Cond,
+    }
+
+    struct Ui {
+        // Global
+        lbl_title: isize,
+        lbl_sub: isize,
+        btn_open_web: isize,
+        nav: [isize; 3],
+        lbl_footer: isize,
+        btn_tray: isize,
+        btn_check_update: isize,
+        btn_do_update: isize,
+        // Beranda — kartu status
+        lbl_state: isize,
+        btn_service: isize,
+        lbl_web_k: isize,
+        lbl_web_v: isize,
+        lbl_rdp_k: isize,
+        lbl_rdp_v: isize,
+        btn_enable_rdp: isize,
+        lbl_net_k: isize,
+        lbl_net_v: isize,
+        lbl_sess_k: isize,
+        lbl_sess_v: isize,
+        // Beranda — kartu cara menghubungkan
+        lbl_conn_title: isize,
+        lbl_conn_hint: isize,
+        lbl_lan_k: isize,
+        edt_lan: isize,
+        btn_copy_lan: isize,
+        lbl_ts_k: isize,
+        edt_ts: isize,
+        btn_copy_ts: isize,
+        lbl_pub_k: isize,
+        edt_pub: isize,
+        btn_copy_pub: isize,
+        lbl_rdpaddr_k: isize,
+        edt_rdpaddr: isize,
+        btn_export_rdp: isize,
+        lbl_login: isize,
+        // Pengaturan — umum
+        lbl_gen_title: isize,
+        lbl_device_k: isize,
+        edt_device: isize,
+        chk_autostart: isize,
+        chk_antisleep: isize,
+        chk_service_launch: isize,
+        // Pengaturan — akses
+        lbl_acc_title: isize,
+        lbl_mode_k: isize,
+        cmb_mode: isize,
+        lbl_mode_hint: isize,
+        lbl_token_k: isize,
+        edt_token: isize,
+        btn_tunnel_start: isize,
+        btn_tunnel_stop: isize,
+        lbl_token_help: isize,
+        lbl_domain_k: isize,
+        edt_domain: isize,
+        lbl_rdphost_k: isize,
+        edt_rdphost: isize,
+        btn_save: isize,
+        // Pengguna
+        lbl_add_title: isize,
+        lbl_add_hint: isize,
+        lbl_nu_k: isize,
+        edt_nu: isize,
+        lbl_np_k: isize,
+        edt_np: isize,
+        btn_add_user: isize,
+        lbl_pw_title: isize,
+        lbl_pw_hint: isize,
+        lbl_pw1_k: isize,
+        edt_pw1: isize,
+        lbl_pw2_k: isize,
+        edt_pw2: isize,
+        btn_change_pw: isize,
+        lbl_users_note: isize,
+    }
 
     struct AppContext {
         state: Arc<CoreState>,
         rt: Handle,
         cached_diag: Mutex<HostDiagnostics>,
-        bg_brush: isize,
-        // Header
-        lbl_title: isize,
-        lbl_sub: isize,
-        btn_open_web: isize,
-        // Group 1: Status & Preview Akses
-        grp_access: isize,
-        lbl_status: isize,
-        edt_preview: isize,
-        lbl_sessions: isize,
-        btn_refresh_net: isize,
-        // Group 2: Setup Jaringan & Startup
-        grp_setup: isize,
-        lbl_device: isize,
-        edt_device: isize,
-        lbl_mode: isize,
-        cmb_mode: isize,
-        lbl_domain: isize,
-        edt_domain: isize,
-        lbl_rdp_host: isize,
-        edt_rdp_host: isize,
-        lbl_cf_token: isize,
-        edt_cf_token: isize,
-        chk_autostart: isize,
-        chk_antisleep: isize,
-        btn_save: isize,
-        btn_start_tunnel: isize,
-        btn_stop_tunnel: isize,
-        btn_enable_rdp: isize,
-        // Group 3: Quick Add User
-        grp_users: isize,
-        lbl_new_user: isize,
-        edt_new_user: isize,
-        lbl_new_pass: isize,
-        edt_new_pass: isize,
-        btn_add_user: isize,
-        // Footer
-        btn_export_rdp: isize,
-        btn_minimize_tray: isize,
-        lbl_tips: isize,
+        ui: Ui,
+        reg: Vec<Entry>,
+        /// (kotak, is_field): kartu putih atau kotak kolom alamat
+        cards: Mutex<Vec<(RECT, bool)>>,
+        value_colors: Mutex<Vec<(isize, u32)>>,
+        br_bg: isize,
+        br_card: isize,
+        br_field: isize,
+        font_btn: isize,
+        icon_small: isize,
     }
 
     static CTX: OnceLock<AppContext> = OnceLock::new();
+
+    // ───────────────────────── Helper Win32 ─────────────────────────
 
     pub fn wide(s: &str) -> Vec<u16> {
         OsStr::new(s)
@@ -136,7 +326,7 @@ mod win_gui {
         }
     }
 
-    /// Jika aplikasi sudah berjalan (misal sedang di System Tray), munculkan jendelanya & return true
+    /// Jika aplikasi sudah berjalan (misal di System Tray), munculkan jendelanya & return true
     pub fn focus_existing_instance() -> bool {
         let cls = wide(WINDOW_CLASS);
         unsafe {
@@ -150,8 +340,9 @@ mod win_gui {
         false
     }
 
-    fn get_text(hwnd: HWND) -> String {
+    fn get_text(h: isize) -> String {
         unsafe {
+            let hwnd = h as HWND;
             let len = GetWindowTextLengthW(hwnd);
             if len <= 0 {
                 return String::new();
@@ -162,181 +353,631 @@ mod win_gui {
         }
     }
 
-    fn set_text(hwnd: HWND, text: &str) {
+    /// Ubah teks kontrol hanya jika berbeda (mencegah kedip saat refresh berkala)
+    fn set_text(h: isize, text: &str) {
+        if get_text(h) == text {
+            return;
+        }
         let w = wide(text);
         unsafe {
-            SetWindowTextW(hwnd, w.as_ptr());
+            SetWindowTextW(h as HWND, w.as_ptr());
         }
     }
 
-    fn mv(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
+    fn enable(h: isize, on: bool) {
         unsafe {
-            MoveWindow(hwnd as HWND, x, y, w.max(10), h.max(10), 1);
+            EnableWindow(h as HWND, if on { 1 } else { 0 });
+        }
+    }
+
+    fn is_checked(h: isize) -> bool {
+        unsafe { SendMessageW(h as HWND, BM_GETCHECK, 0, 0) == 1 }
+    }
+
+    /// Pindahkan kontrol (koordinat logis, otomatis diskalakan)
+    fn mv(h: isize, x: i32, y: i32, w: i32, hh: i32) {
+        unsafe {
+            MoveWindow(h as HWND, sc(x), sc(y), sc(w).max(4), sc(hh).max(4), 0);
         }
     }
 
     fn msg_box(hwnd: HWND, title: &str, body: &str) {
+        msg_box_icon(hwnd, title, body, MB_ICONINFORMATION);
+    }
+
+    fn msg_box_icon(hwnd: HWND, title: &str, body: &str, icon: u32) {
         let t = wide(title);
         let b = wide(body);
         unsafe {
-            MessageBoxW(hwnd, b.as_ptr(), t.as_ptr(), MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(hwnd, b.as_ptr(), t.as_ptr(), MB_OK | icon);
         }
+    }
+
+    fn confirm(hwnd: HWND, title: &str, body: &str) -> bool {
+        let t = wide(title);
+        let b = wide(body);
+        unsafe { MessageBoxW(hwnd, b.as_ptr(), t.as_ptr(), MB_YESNO | MB_ICONQUESTION) == IDYES }
     }
 
     fn open_url(url: &str) {
         let op = wide("open");
         let target = wide(url);
         unsafe {
-            ShellExecuteW(
-                null_mut(),
-                op.as_ptr(),
-                target.as_ptr(),
-                null(),
-                null(),
-                SW_SHOW,
-            );
+            ShellExecuteW(null_mut(), op.as_ptr(), target.as_ptr(), null(), null(), SW_SHOW);
         }
     }
 
-    fn create_ctrl(
-        ex_style: u32,
-        class: &str,
-        text: &str,
-        style: u32,
-        parent: HWND,
-        id: usize,
-        font: *mut core::ffi::c_void,
-    ) -> HWND {
-        let cls = wide(class);
-        let txt = wide(text);
+    fn copy_to_clipboard(hwnd: HWND, text: &str) -> bool {
+        const CF_UNICODETEXT: u32 = 13;
+        let data: Vec<u16> = wide(text);
         unsafe {
-            let hwnd = CreateWindowExW(
-                ex_style,
-                cls.as_ptr(),
-                txt.as_ptr(),
-                WS_CHILD | WS_VISIBLE | style,
+            if OpenClipboard(hwnd) == 0 {
+                return false;
+            }
+            EmptyClipboard();
+            let hmem = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2);
+            let mut ok = false;
+            if !hmem.is_null() {
+                let p = GlobalLock(hmem) as *mut u16;
+                if !p.is_null() {
+                    std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
+                    GlobalUnlock(hmem);
+                    ok = !SetClipboardData(CF_UNICODETEXT, hmem).is_null();
+                }
+            }
+            CloseClipboard();
+            ok
+        }
+    }
+
+    fn make_font(size: i32, weight: i32, face: &str) -> *mut core::ffi::c_void {
+        let name = wide(face);
+        unsafe {
+            let f = CreateFontW(
+                -sc(size),
                 0,
                 0,
-                100,
-                24,
-                parent,
-                id as _,
-                GetModuleHandleW(null()),
-                null(),
+                0,
+                weight,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as u32,
+                OUT_DEFAULT_PRECIS as u32,
+                0,
+                CLEARTYPE_QUALITY as u32,
+                DEFAULT_PITCH as u32,
+                name.as_ptr(),
             );
-            SendMessageW(hwnd, WM_SETFONT, font as WPARAM, 1);
-            hwnd
+            if f.is_null() {
+                GetStockObject(DEFAULT_GUI_FONT)
+            } else {
+                f
+            }
+        }
+    }
+
+    type Font = *mut core::ffi::c_void;
+
+    /// Pembuat kontrol yang sekaligus mencatat tab, kondisi tampil & jenis warnanya
+    struct Builder {
+        parent: HWND,
+        reg: Vec<Entry>,
+    }
+
+    impl Builder {
+        #[allow(clippy::too_many_arguments)]
+        fn add(
+            &mut self,
+            tab: Option<usize>,
+            cond: Cond,
+            kind: Kind,
+            ex_style: u32,
+            class: &str,
+            text: &str,
+            style: u32,
+            id: usize,
+            font: Font,
+        ) -> isize {
+            let cls = wide(class);
+            let txt = wide(text);
+            unsafe {
+                let hwnd = CreateWindowExW(
+                    ex_style,
+                    cls.as_ptr(),
+                    txt.as_ptr(),
+                    WS_CHILD | style,
+                    0,
+                    0,
+                    100,
+                    24,
+                    self.parent,
+                    id as _,
+                    GetModuleHandleW(null()),
+                    null(),
+                );
+                SendMessageW(hwnd, WM_SETFONT, font as WPARAM, 1);
+                self.reg.push(Entry {
+                    h: hwnd as isize,
+                    kind,
+                    tab,
+                    cond,
+                });
+                hwnd as isize
+            }
+        }
+
+        /// Label satu baris (rata tengah vertikal, terpotong "..." jika kepanjangan)
+        fn label(&mut self, tab: Option<usize>, cond: Cond, kind: Kind, text: &str, font: Font) -> isize {
+            self.add(tab, cond, kind, 0, "STATIC", text, SS_NOPREFIX | SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, font)
+        }
+
+        /// Label multi-baris (wrap otomatis)
+        fn para(&mut self, tab: Option<usize>, cond: Cond, kind: Kind, text: &str, font: Font) -> isize {
+            self.add(tab, cond, kind, 0, "STATIC", text, SS_NOPREFIX, 0, font)
+        }
+
+        fn button(&mut self, tab: Option<usize>, cond: Cond, kind: Kind, text: &str, id: usize, font: Font) -> isize {
+            self.add(tab, cond, kind, 0, "BUTTON", text, BS_PUSHBUTTON as u32 | WS_TABSTOP, id, font)
+        }
+
+        /// Tombol yang digambar sendiri (navigasi tab & tombol utama biru)
+        fn owner_button(&mut self, tab: Option<usize>, cond: Cond, kind: Kind, text: &str, id: usize, font: Font) -> isize {
+            self.add(tab, cond, kind, 0, "BUTTON", text, BS_OWNERDRAW as u32 | WS_TABSTOP, id, font)
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn edit(&mut self, tab: Option<usize>, cond: Cond, text: &str, extra: u32, cue: &str, font: Font) -> isize {
+            let h = self.add(
+                tab,
+                cond,
+                Kind::Ctrl,
+                WS_EX_CLIENTEDGE,
+                "EDIT",
+                text,
+                WS_TABSTOP | ES_AUTOHSCROLL as u32 | extra,
+                0,
+                font,
+            );
+            if !cue.is_empty() {
+                let c = wide(cue);
+                unsafe {
+                    SendMessageW(h as HWND, EM_SETCUEBANNER, 1, c.as_ptr() as LPARAM);
+                }
+            }
+            h
+        }
+
+        /// Kolom tampilan alamat (kotaknya digambar parent, isi disalin lewat tombol "Salin")
+        fn field(&mut self, tab: Option<usize>, font: Font) -> isize {
+            self.add(
+                tab,
+                Cond::Always,
+                Kind::Field,
+                0,
+                "STATIC",
+                "",
+                SS_NOPREFIX | SS_CENTERIMAGE | SS_ENDELLIPSIS,
+                0,
+                font,
+            )
+        }
+
+        fn checkbox(&mut self, tab: Option<usize>, text: &str, checked: bool, font: Font) -> isize {
+            let h = self.add(tab, Cond::Always, Kind::Ctrl, 0, "BUTTON", text, BS_AUTOCHECKBOX as u32 | WS_TABSTOP, 0, font);
+            unsafe {
+                SendMessageW(h as HWND, BM_SETCHECK, if checked { 1 } else { 0 }, 0);
+            }
+            h
+        }
+    }
+
+    // ───────────────────────── Tampilan & tata letak ─────────────────────────
+
+    fn cond_ok(c: Cond) -> bool {
+        let mode = MODE.load(Ordering::Relaxed);
+        match c {
+            Cond::Always => true,
+            Cond::Cloudflare => mode == MODE_CLOUDFLARE,
+            Cond::NotLocal => mode != MODE_LOCAL,
+            Cond::RdpOff => !RDP_OK.load(Ordering::Relaxed),
+            Cond::UpdateAvail => UPDATE_AVAIL.load(Ordering::Relaxed),
+            Cond::NoUpdate => !UPDATE_AVAIL.load(Ordering::Relaxed),
+        }
+    }
+
+    fn apply_visibility() {
+        let Some(ctx) = CTX.get() else { return };
+        let tab = TAB.load(Ordering::Relaxed);
+        for e in &ctx.reg {
+            let vis = e.tab.map_or(true, |t| t == tab) && cond_ok(e.cond);
+            unsafe {
+                ShowWindow(e.h as HWND, if vis { SW_SHOW } else { SW_HIDE });
+            }
+        }
+    }
+
+    fn mode_hint(mode: usize) -> &'static str {
+        match mode {
+            MODE_CLOUDFLARE => {
+                "Akses dari internet tanpa perlu membuka port router. Butuh akun Cloudflare (gratis) dan token tunnel."
+            }
+            MODE_DOMAIN => {
+                "Untuk pengguna lanjutan yang sudah punya domain + reverse proxy HTTPS yang mengarah ke PC ini."
+            }
+            _ => {
+                "Paling mudah & aman. Bisa diakses dari perangkat di WiFi/jaringan yang sama, atau dari mana saja lewat Tailscale VPN."
+            }
         }
     }
 
     fn layout_controls(hwnd: HWND) {
         let Some(ctx) = CTX.get() else { return };
+        let u = &ctx.ui;
         let mut rc: RECT = unsafe { std::mem::zeroed() };
         unsafe {
             GetClientRect(hwnd, &mut rc);
         }
-        let cw = (rc.right - rc.left).max(MIN_W - 20);
-        let ch = (rc.bottom - rc.top).max(MIN_H - 40);
+        let dpi = DPI.load(Ordering::Relaxed).max(96);
+        // Ukuran area dalam satuan logis
+        let cw = ((rc.right - rc.left) * 96 / dpi).max(MIN_W - 20);
+        let ch = ((rc.bottom - rc.top) * 96 / dpi).max(560);
 
-        let pad = 16;
+        let pad = 20;
         let full_w = cw - pad * 2;
-        let inner_x = pad + 14;
-        let inner_w = full_w - 28;
+        let mut cards: Vec<(RECT, bool)> = Vec::new();
+        let rect = |x: i32, y: i32, w: i32, h: i32| RECT {
+            left: sc(x),
+            top: sc(y),
+            right: sc(x + w),
+            bottom: sc(y + h),
+        };
+        let mut fields: Vec<(RECT, bool)> = Vec::new();
+        let mut card = |x: i32, y: i32, w: i32, h: i32| cards.push((rect(x, y, w, h), false));
 
-        // 1. Header
-        let btn_web_w = 185;
-        mv(ctx.lbl_title, pad, 12, full_w - btn_web_w - 12, 24);
-        mv(ctx.lbl_sub, pad, 36, full_w - btn_web_w - 12, 18);
-        mv(ctx.btn_open_web, pad + full_w - btn_web_w, 14, btn_web_w, 34);
+        // ── Header ──
+        let web_w = 200;
+        mv(u.lbl_title, pad, 14, full_w - web_w - 16, 32);
+        mv(u.lbl_sub, pad, 46, full_w - web_w - 16, 20);
+        mv(u.btn_open_web, pad + full_w - web_w, 20, web_w, 38);
 
-        // 2. Group 1: Status & Preview Akses
-        let extra_h = (ch - 640).max(0);
-        let g1_y = 62;
-        let preview_h = 122 + (extra_h / 2).min(120);
-        let g1_h = 26 + 22 + 8 + preview_h + 8 + 26 + 14;
-        mv(ctx.grp_access, pad, g1_y, full_w, g1_h);
+        // ── Navigasi tab ──
+        let nav_y = 80;
+        let nav_w = 130;
+        for (i, h) in u.nav.iter().enumerate() {
+            mv(*h, pad + i as i32 * (nav_w + 6), nav_y, nav_w, 34);
+        }
+        let top = nav_y + 34 + 14;
 
-        let ref_w = 125;
-        mv(ctx.lbl_status, inner_x, g1_y + 24, inner_w - ref_w - 10, 20);
-        mv(ctx.btn_refresh_net, inner_x + inner_w - ref_w, g1_y + 20, ref_w, 26);
-        mv(ctx.edt_preview, inner_x, g1_y + 52, inner_w, preview_h);
-        mv(ctx.lbl_sessions, inner_x, g1_y + 52 + preview_h + 8, inner_w, 22);
+        // ── Footer ──
+        let tray_w = 190;
+        let upd_w = 190;
+        let fy = ch - 48;
+        mv(u.lbl_footer, pad, fy + 6, full_w - tray_w - upd_w - 24, 22);
+        let upd_x = pad + full_w - tray_w - 10 - upd_w;
+        mv(u.btn_check_update, upd_x, fy, upd_w, 34);
+        mv(u.btn_do_update, upd_x, fy, upd_w, 34);
+        mv(u.btn_tray, pad + full_w - tray_w, fy, tray_w, 34);
 
-        // 3. Group 2: Setup Jaringan, Cloudflare & Startup
-        let g2_y = g1_y + g1_h + 12;
-        let g2_h = 258;
-        mv(ctx.grp_setup, pad, g2_y, full_w, g2_h);
+        // Ukuran di dalam kartu
+        let ip = 18;
+        let ix = pad + ip;
+        let iw = full_w - ip * 2;
+        let key_w = 170;
 
-        let lbl_w = 175;
-        let fld_x = inner_x + lbl_w + 10;
-        let fld_w = inner_w - lbl_w - 10;
+        match TAB.load(Ordering::Relaxed) {
+            TAB_HOME => {
+                // Kartu 1: Status
+                let y0 = top;
+                let mut y = y0 + 16;
+                let svc_w = 190;
+                mv(u.lbl_state, ix, y + 4, iw - svc_w - 12, 28);
+                mv(u.btn_service, ix + iw - svc_w, y, svc_w, 38);
+                y += 46;
+                let val_x = ix + key_w;
+                let val_w = iw - key_w;
+                let rdp_btn_w = 150;
+                let rdp_off = !RDP_OK.load(Ordering::Relaxed);
+                for (k, v) in [
+                    (u.lbl_web_k, u.lbl_web_v),
+                    (u.lbl_rdp_k, u.lbl_rdp_v),
+                    (u.lbl_net_k, u.lbl_net_v),
+                    (u.lbl_sess_k, u.lbl_sess_v),
+                ] {
+                    mv(k, ix, y, key_w, 26);
+                    let is_rdp = v == u.lbl_rdp_v;
+                    let w = if is_rdp && rdp_off { val_w - rdp_btn_w - 10 } else { val_w };
+                    mv(v, val_x, y, w, 26);
+                    if is_rdp {
+                        mv(u.btn_enable_rdp, ix + iw - rdp_btn_w, y - 2, rdp_btn_w, 30);
+                    }
+                    y += 30;
+                }
+                let h1 = y - y0 + 8;
+                card(pad, y0, full_w, h1);
 
-        let mut ry = g2_y + 26;
-        mv(ctx.lbl_device, inner_x, ry + 4, lbl_w, 20);
-        mv(ctx.edt_device, fld_x, ry, fld_w, 26);
+                // Kartu 2: Cara menghubungkan
+                let y0 = y0 + h1 + 12;
+                let mut y = y0 + 14;
+                mv(u.lbl_conn_title, ix, y, iw, 24);
+                y += 26;
+                mv(u.lbl_conn_hint, ix, y, iw, 20);
+                y += 28;
+                let btn_w = 130;
+                let fx = ix + key_w;
+                let fw = iw - key_w - btn_w - 10;
+                for (k, f, b) in [
+                    (u.lbl_lan_k, u.edt_lan, u.btn_copy_lan),
+                    (u.lbl_ts_k, u.edt_ts, u.btn_copy_ts),
+                    (u.lbl_pub_k, u.edt_pub, u.btn_copy_pub),
+                    (u.lbl_rdpaddr_k, u.edt_rdpaddr, u.btn_export_rdp),
+                ] {
+                    mv(k, ix, y, key_w, 28);
+                    // Kotak kolom digambar parent; teks di dalamnya diberi padding
+                    fields.push((rect(fx, y, fw, 28), true));
+                    mv(f, fx + 9, y + 1, fw - 18, 26);
+                    mv(b, ix + iw - btn_w, y - 1, btn_w, 30);
+                    y += 36;
+                }
+                y += 2;
+                mv(u.lbl_login, ix, y, iw, 24);
+                y += 24;
+                card(pad, y0, full_w, y - y0 + 14);
+            }
+            TAB_SETTINGS => {
+                // Kartu 1: Umum
+                let y0 = top;
+                let mut y = y0 + 14;
+                mv(u.lbl_gen_title, ix, y, iw, 24);
+                y += 32;
+                let fx = ix + key_w;
+                let fw = iw - key_w;
+                mv(u.lbl_device_k, ix, y, key_w, 28);
+                mv(u.edt_device, fx, y, fw, 28);
+                y += 38;
+                let third = (iw - 20) / 3;
+                mv(u.chk_autostart, ix, y, third, 24);
+                mv(u.chk_service_launch, ix + third + 10, y, third, 24);
+                mv(u.chk_antisleep, ix + (third + 10) * 2, y, iw - (third + 10) * 2, 24);
+                y += 24;
+                let h1 = y - y0 + 16;
+                card(pad, y0, full_w, h1);
 
-        ry += 34;
-        mv(ctx.lbl_mode, inner_x, ry + 4, lbl_w, 20);
-        mv(ctx.cmb_mode, fld_x, ry, fld_w, 130);
+                // Kartu 2: Akses dari luar jaringan
+                let y0 = y0 + h1 + 12;
+                let mut y = y0 + 14;
+                mv(u.lbl_acc_title, ix, y, iw, 24);
+                y += 32;
+                mv(u.lbl_mode_k, ix, y, key_w, 28);
+                mv(u.cmb_mode, fx, y, fw, 300);
+                y += 34;
+                mv(u.lbl_mode_hint, fx, y, fw, 38);
+                y += 44;
+                let mode = MODE.load(Ordering::Relaxed);
+                if mode == MODE_CLOUDFLARE {
+                    let bw = 110;
+                    let tw = fw - (bw + 8) * 2;
+                    mv(u.lbl_token_k, ix, y, key_w, 28);
+                    mv(u.edt_token, fx, y, tw, 28);
+                    mv(u.btn_tunnel_start, fx + tw + 8, y - 1, bw, 30);
+                    mv(u.btn_tunnel_stop, fx + tw + 8 + bw + 8, y - 1, bw, 30);
+                    y += 32;
+                    mv(u.lbl_token_help, fx, y, fw, 20);
+                    y += 30;
+                }
+                if mode != MODE_LOCAL {
+                    mv(u.lbl_domain_k, ix, y, key_w, 28);
+                    mv(u.edt_domain, fx, y, fw, 28);
+                    y += 38;
+                }
+                mv(u.lbl_rdphost_k, ix, y, key_w, 28);
+                mv(u.edt_rdphost, fx, y, fw, 28);
+                y += 28;
+                let h2 = y - y0 + 16;
+                card(pad, y0, full_w, h2);
 
-        ry += 34;
-        mv(ctx.lbl_domain, inner_x, ry + 4, lbl_w, 20);
-        mv(ctx.edt_domain, fld_x, ry, fld_w, 26);
+                let save_w = 200;
+                mv(u.btn_save, pad + full_w - save_w, y0 + h2 + 12, save_w, 38);
+            }
+            _ => {
+                let btn_w = 170;
+                let avail = iw - btn_w - 14;
+                let col = (avail - 14) / 2;
+                let k_w = 120;
 
-        ry += 34;
-        mv(ctx.lbl_rdp_host, inner_x, ry + 4, lbl_w, 20);
-        mv(ctx.edt_rdp_host, fld_x, ry, fld_w, 26);
+                // Kartu 1: Tambah pengguna
+                let y0 = top;
+                let mut y = y0 + 14;
+                mv(u.lbl_add_title, ix, y, iw, 24);
+                y += 26;
+                mv(u.lbl_add_hint, ix, y, iw, 20);
+                y += 30;
+                mv(u.lbl_nu_k, ix, y, k_w, 28);
+                mv(u.edt_nu, ix + k_w, y, col - k_w, 28);
+                mv(u.lbl_np_k, ix + col + 14, y, k_w, 28);
+                mv(u.edt_np, ix + col + 14 + k_w, y, col - k_w, 28);
+                mv(u.btn_add_user, ix + iw - btn_w, y - 1, btn_w, 30);
+                y += 28;
+                let h1 = y - y0 + 16;
+                card(pad, y0, full_w, h1);
 
-        ry += 34;
-        mv(ctx.lbl_cf_token, inner_x, ry + 4, lbl_w, 20);
-        mv(ctx.edt_cf_token, fld_x, ry, fld_w, 26);
+                // Kartu 2: Ganti password admin
+                let y0 = y0 + h1 + 12;
+                let mut y = y0 + 14;
+                mv(u.lbl_pw_title, ix, y, iw, 24);
+                y += 26;
+                mv(u.lbl_pw_hint, ix, y, iw, 20);
+                y += 30;
+                mv(u.lbl_pw1_k, ix, y, k_w, 28);
+                mv(u.edt_pw1, ix + k_w, y, col - k_w, 28);
+                mv(u.lbl_pw2_k, ix + col + 14, y, k_w, 28);
+                mv(u.edt_pw2, ix + col + 14 + k_w, y, col - k_w, 28);
+                mv(u.btn_change_pw, ix + iw - btn_w, y - 1, btn_w, 30);
+                y += 28;
+                let h2 = y - y0 + 16;
+                card(pad, y0, full_w, h2);
 
-        ry += 34;
-        let half_chk = (fld_w - 10) / 2;
-        mv(ctx.chk_autostart, fld_x, ry, half_chk, 24);
-        mv(ctx.chk_antisleep, fld_x + half_chk + 10, ry, fld_w - half_chk - 10, 24);
+                mv(u.lbl_users_note, pad + 4, y0 + h2 + 12, full_w - 8, 40);
+            }
+        }
 
-        ry += 32;
-        let gap = 10;
-        let bw = (inner_w - gap * 3) / 4;
-        mv(ctx.btn_save, inner_x, ry, bw, 32);
-        mv(ctx.btn_start_tunnel, inner_x + (bw + gap), ry, bw, 32);
-        mv(ctx.btn_stop_tunnel, inner_x + (bw + gap) * 2, ry, bw, 32);
-        mv(ctx.btn_enable_rdp, inner_x + (bw + gap) * 3, ry, inner_w - (bw + gap) * 3, 32);
-
-        // 4. Group 3: Quick Add User
-        let g3_y = g2_y + g2_h + 12;
-        let g3_h = 68;
-        mv(ctx.grp_users, pad, g3_y, full_w, g3_h);
-
-        let uy = g3_y + 26;
-        let add_btn_w = 135;
-        let avail_u = inner_w - add_btn_w - 12;
-        let col_w = (avail_u - 14) / 2;
-        let u_lbl_w = 72;
-        mv(ctx.lbl_new_user, inner_x, uy + 4, u_lbl_w, 20);
-        mv(ctx.edt_new_user, inner_x + u_lbl_w + 4, uy, col_w - u_lbl_w - 4, 26);
-
-        let p_x = inner_x + col_w + 14;
-        mv(ctx.lbl_new_pass, p_x, uy + 4, u_lbl_w, 20);
-        mv(ctx.edt_new_pass, p_x + u_lbl_w + 4, uy, col_w - u_lbl_w - 4, 26);
-        mv(ctx.btn_add_user, inner_x + inner_w - add_btn_w, uy - 1, add_btn_w, 28);
-
-        // 5. Footer
-        let fy = g3_y + g3_h + 12;
-        let rdp_btn_w = 175;
-        let tray_btn_w = 290;
-        mv(ctx.btn_export_rdp, pad, fy, rdp_btn_w, 32);
-        mv(ctx.btn_minimize_tray, pad + full_w - tray_btn_w, fy, tray_btn_w, 32);
-        mv(ctx.lbl_tips, pad, fy + 40, full_w, 20);
-
+        cards.extend(fields);
+        if let Ok(mut c) = ctx.cards.lock() {
+            *c = cards;
+        }
         unsafe {
-            InvalidateRect(hwnd, null(), 1);
+            RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
         }
     }
 
-    fn refresh_status(rescan_network: bool) {
+    fn switch_tab(hwnd: HWND, tab: usize) {
+        TAB.store(tab, Ordering::Relaxed);
+        apply_visibility();
+        layout_controls(hwnd);
+    }
+
+    fn paint(hwnd: HWND) {
         let Some(ctx) = CTX.get() else { return };
+        unsafe {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let pen = CreatePen(PS_SOLID, 1, CLR_BORDER);
+            let old_pen = SelectObject(hdc, pen);
+            let old_br = SelectObject(hdc, ctx.br_card as _);
+            if let Ok(cards) = ctx.cards.lock() {
+                for (c, is_field) in cards.iter() {
+                    let r = if *is_field { sc(8) } else { sc(12) };
+                    SelectObject(hdc, if *is_field { ctx.br_field } else { ctx.br_card } as _);
+                    RoundRect(hdc, c.left, c.top, c.right, c.bottom, r, r);
+                }
+            }
+            // Garis pemisah di bawah navigasi tab
+            let mut rc: RECT = std::mem::zeroed();
+            GetClientRect(hwnd, &mut rc);
+            let line_br = CreateSolidBrush(CLR_BORDER);
+            let line = RECT {
+                left: sc(20),
+                top: sc(120),
+                right: rc.right - sc(20),
+                bottom: sc(120) + 1,
+            };
+            FillRect(hdc, &line, line_br);
+            DeleteObject(line_br);
+            SelectObject(hdc, old_br);
+            SelectObject(hdc, old_pen);
+            DeleteObject(pen);
+            EndPaint(hwnd, &ps);
+        }
+    }
+
+    /// Menggambar tombol custom (navigasi tab & tombol utama berwarna biru)
+    fn draw_button(dis: &DRAWITEMSTRUCT) {
+        let Some(ctx) = CTX.get() else { return };
+        let h = dis.hwndItem as isize;
+        let pressed = dis.itemState & ODS_SELECTED != 0;
+        let disabled = dis.itemState & ODS_DISABLED != 0;
+        let white = rgb(255, 255, 255);
+        let on = SERVICE_ON.load(Ordering::Relaxed);
+        let (fill, text) = match ctx.ui.nav.iter().position(|n| *n == h) {
+            Some(i) if i == TAB.load(Ordering::Relaxed) => (Some(CLR_ACCENT), white),
+            Some(_) => (if pressed { Some(CLR_NAV_PRESSED) } else { None }, CLR_TEXT),
+            None if disabled => (Some(CLR_DISABLED), white),
+            // Tombol Mulai (hijau) / Hentikan (merah)
+            None if h == ctx.ui.btn_service => {
+                let c = match (on, pressed) {
+                    (true, false) => CLR_RED,
+                    (true, true) => CLR_RED_DARK,
+                    (false, false) => CLR_GREEN,
+                    (false, true) => CLR_GREEN_DARK,
+                };
+                (Some(c), white)
+            }
+            None => (Some(if pressed { CLR_ACCENT_DARK } else { CLR_ACCENT }), white),
+        };
+        let on_card = ctx.reg.iter().any(|e| e.h == h && e.kind != Kind::OnGray);
+        unsafe {
+            let hdc = dis.hDC;
+            let mut rc = dis.rcItem;
+            FillRect(hdc, &rc, if on_card { ctx.br_card } else { ctx.br_bg } as HBRUSH);
+            if let Some(c) = fill {
+                let br = CreateSolidBrush(c);
+                let pen = CreatePen(PS_SOLID, 1, c);
+                let ob = SelectObject(hdc, br);
+                let op = SelectObject(hdc, pen);
+                let r = sc(8);
+                RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, r, r);
+                SelectObject(hdc, ob);
+                SelectObject(hdc, op);
+                DeleteObject(br);
+                DeleteObject(pen);
+            }
+            let label = wide(&get_text(h));
+            let of = SelectObject(hdc, ctx.font_btn as _);
+            SetBkMode(hdc, TRANSPARENT as i32);
+            SetTextColor(hdc, text);
+            DrawTextW(hdc, label.as_ptr(), -1, &mut rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(hdc, of);
+        }
+    }
+
+    fn value_color(ctx: &AppContext, ctrl: isize) -> Option<u32> {
+        ctx.value_colors
+            .lock()
+            .ok()
+            .and_then(|v| v.iter().find(|(h, _)| *h == ctrl).map(|(_, c)| *c))
+    }
+
+    fn ctl_color(hdc: HDC, ctrl: isize) -> Option<LRESULT> {
+        let ctx = CTX.get()?;
+        let e = ctx.reg.iter().find(|e| e.h == ctrl)?;
+        unsafe {
+            match e.kind {
+                Kind::Field => {
+                    SetBkMode(hdc, TRANSPARENT as i32);
+                    SetTextColor(hdc, CLR_TEXT);
+                    Some(ctx.br_field as LRESULT)
+                }
+                Kind::OnGray | Kind::MutedGray | Kind::ValueGray => {
+                    SetBkMode(hdc, TRANSPARENT as i32);
+                    let color = match e.kind {
+                        Kind::OnGray => CLR_TEXT,
+                        Kind::ValueGray => value_color(ctx, ctrl).unwrap_or(CLR_MUTED),
+                        _ => CLR_MUTED,
+                    };
+                    SetTextColor(hdc, color);
+                    Some(ctx.br_bg as LRESULT)
+                }
+                Kind::Card | Kind::CardMuted | Kind::Ctrl | Kind::Value => {
+                    SetBkMode(hdc, TRANSPARENT as i32);
+                    let color = match e.kind {
+                        Kind::CardMuted => CLR_MUTED,
+                        Kind::Value => value_color(ctx, ctrl).unwrap_or(CLR_TEXT),
+                        _ => CLR_TEXT,
+                    };
+                    SetTextColor(hdc, color);
+                    Some(ctx.br_card as LRESULT)
+                }
+            }
+        }
+    }
+
+    // ───────────────────────── Data & status ─────────────────────────
+
+    fn mode_from_cfg(m: &NetworkMode) -> usize {
+        match m {
+            NetworkMode::PrivateVpn => MODE_LOCAL,
+            NetworkMode::CloudflareTunnel => MODE_CLOUDFLARE,
+            NetworkMode::PublicDomain => MODE_DOMAIN,
+        }
+    }
+
+    fn web_port(bind_addr: &str) -> String {
+        bind_addr.rsplit(':').next().unwrap_or("8787").to_string()
+    }
+
+    fn refresh_status(hwnd: HWND, rescan_network: bool) {
+        let Some(ctx) = CTX.get() else { return };
+        let u = &ctx.ui;
         let cfg = ctx.state.get_config();
         let diag = if rescan_network {
             let fresh = platform::collect_diagnostics(cfg.rdp_port);
@@ -351,144 +992,790 @@ mod win_gui {
                 .unwrap_or_else(|_| platform::collect_diagnostics(cfg.rdp_port))
         };
 
+        // Cek password bawaan sesekali saja (verifikasi Argon2 cukup berat)
+        let tick = REFRESH_TICK.fetch_add(1, Ordering::Relaxed);
+        if rescan_network || tick % 8 == 0 {
+            DEFAULT_PW.store(ctx.state.db.admin_uses_default_password(), Ordering::Relaxed);
+        }
+
         let tunnel = ctx.rt.block_on(ctx.state.tunnel.status());
         let sessions = ctx.state.db.list_active_sessions().unwrap_or_default();
         let prev = preview::build_access_preview(&cfg, &diag);
+        let mode = mode_from_cfg(&cfg.network_mode);
+        let port = web_port(&cfg.bind_addr);
 
-        let status_txt = format!(
-            "Host: AKTIF (:8787)   |   Windows RDP (:{}): {}   |   Cloudflare Tunnel: {}",
-            cfg.rdp_port,
-            if diag.rdp_port_open { "AKTIF" } else { "BELUM AKTIF" },
-            if tunnel.running { "TERHUBUNG" } else { "BERHENTI" }
-        );
-        set_text(ctx.lbl_status as HWND, &status_txt);
+        check_service_alive();
+        let on = service_on();
+        let rdp_was = RDP_OK.swap(diag.rdp_port_open, Ordering::Relaxed);
+        let default_pw = DEFAULT_PW.load(Ordering::Relaxed);
+        let mut colors: Vec<(isize, u32)> = Vec::new();
 
-        let lan_list = if diag.lan_ips.is_empty() {
-            diag.local_ip.clone()
+        // Status utama
+        set_text(u.btn_service, if on { "■   Hentikan Remote" } else { "▶   Mulai Remote" });
+        let (state_txt, state_clr) = if !on {
+            ("●  Remote mati — PC ini tidak bisa diremote", CLR_RED)
+        } else if mode == MODE_CLOUDFLARE && !tunnel.running {
+            ("●  Siap di jaringan lokal — tunnel internet belum terhubung", CLR_AMBER)
         } else {
-            diag.lan_ips.join(", ")
+            ("●  Siap — PC ini bisa diremote", CLR_GREEN)
         };
+        set_text(u.lbl_state, state_txt);
+        colors.push((u.lbl_state, state_clr));
 
-        let ts_line = match (&prev.tailscale_web_url, &prev.tailscale_rdp_address) {
-            (Some(w), Some(r)) => {
-                format!("• Tailscale VPN (Akses Aman dari Luar) : Web {w}  |  RDP {r}")
-            }
-            _ => "• Tailscale VPN (Akses Aman dari Luar) : Belum terdeteksi (install & login Tailscale untuk dapat IP 100.x.y.z)".to_string(),
+        if on {
+            set_text(u.lbl_web_v, &format!("●  Aktif (port {port})"));
+            colors.push((u.lbl_web_v, CLR_GREEN));
+        } else {
+            set_text(u.lbl_web_v, "○  Mati");
+            colors.push((u.lbl_web_v, CLR_MUTED));
+        }
+
+        if diag.rdp_port_open {
+            set_text(u.lbl_rdp_v, &format!("●  Aktif (port {})", cfg.rdp_port));
+            colors.push((u.lbl_rdp_v, CLR_GREEN));
+        } else {
+            set_text(u.lbl_rdp_v, "○  Belum aktif (opsional)");
+            colors.push((u.lbl_rdp_v, CLR_MUTED));
+        }
+
+        let (net_txt, net_clr) = match mode {
+            MODE_LOCAL => ("○  Hanya jaringan lokal / Tailscale".to_string(), CLR_MUTED),
+            _ if !on => ("○  Mati".to_string(), CLR_MUTED),
+            MODE_CLOUDFLARE if tunnel.running => ("●  Terhubung lewat Cloudflare Tunnel".to_string(), CLR_GREEN),
+            MODE_CLOUDFLARE => ("●  Cloudflare Tunnel belum terhubung".to_string(), CLR_AMBER),
+            MODE_DOMAIN => (format!("●  Lewat domain sendiri ({})", cfg.web_base_url()), CLR_TEXT),
+            _ => ("○  Hanya jaringan lokal / Tailscale".to_string(), CLR_MUTED),
         };
+        set_text(u.lbl_net_v, &net_txt);
+        colors.push((u.lbl_net_v, net_clr));
 
-        let preview_txt = format!(
-            "• Jaringan LAN Sama (WiFi/Kabel)       : Web {lan_web}  |  RDP {lan_rdp}  (IP: {lan_list})\r\n\
-             {ts_line}\r\n\
-             • Domain / Cloudflare Publik           : {pub_url}\r\n\
-             • Login Web Portal Awal                : admin / admin123  (Status Tunnel: {tmsg})",
-            lan_web = prev.lan_web_url,
-            lan_rdp = prev.lan_rdp_address,
-            pub_url = cfg.web_base_url(),
-            tmsg = tunnel.message
-        );
-        set_text(ctx.edt_preview as HWND, &preview_txt);
-
-        let who = if sessions.is_empty() {
-            "Perangkat terhubung saat ini: belum ada (semua login & akses tercatat otomatis di Audit Log)."
-                .to_string()
+        let sess_txt = if !on {
+            "Tidak ada (remote mati)".to_string()
+        } else if sessions.is_empty() {
+            "Belum ada perangkat yang terhubung".to_string()
         } else {
             let names: Vec<String> = sessions
                 .iter()
-                .take(4)
+                .take(3)
                 .map(|s| format!("{} ({})", s.username, s.ip_address))
                 .collect();
-            format!(
-                "Sedang terhubung ({} perangkat): {}",
-                sessions.len(),
-                names.join(", ")
-            )
+            let more = if sessions.len() > 3 {
+                format!(" +{} lainnya", sessions.len() - 3)
+            } else {
+                String::new()
+            };
+            format!("{} perangkat: {}{more}", sessions.len(), names.join(", "))
         };
-        set_text(ctx.lbl_sessions as HWND, &who);
+        set_text(u.lbl_sess_v, &sess_txt);
+        colors.push((u.lbl_sess_v, if sessions.is_empty() || !on { CLR_MUTED } else { CLR_ACCENT }));
+
+        // Alamat akses
+        if on {
+            set_text(u.lbl_conn_hint, "Buka salah satu alamat di bawah lewat browser di perangkat lain, lalu login.");
+            colors.push((u.lbl_conn_hint, CLR_MUTED));
+        } else {
+            set_text(u.lbl_conn_hint, "Remote sedang mati — klik \"Mulai Remote\" di atas agar alamat ini bisa dipakai.");
+            colors.push((u.lbl_conn_hint, CLR_AMBER));
+        }
+        set_text(u.edt_lan, &prev.lan_web_url);
+        match &prev.tailscale_web_url {
+            Some(url) => {
+                set_text(u.edt_ts, url);
+                enable(u.btn_copy_ts, true);
+            }
+            None => {
+                set_text(u.edt_ts, "Belum terpasang — install & login Tailscale untuk akses dari mana saja");
+                enable(u.btn_copy_ts, false);
+            }
+        }
+        let domain_set = !cfg.public_domain.trim().is_empty();
+        let (pub_txt, pub_ok) = match mode {
+            MODE_LOCAL => ("Tidak aktif — atur di tab Pengaturan".to_string(), false),
+            _ if !domain_set => ("Isi alamat domain di tab Pengaturan".to_string(), false),
+            _ => (cfg.web_base_url(), true),
+        };
+        set_text(u.edt_pub, &pub_txt);
+        enable(u.btn_copy_pub, pub_ok);
+        set_text(u.edt_rdpaddr, &prev.rdp_address);
+
+        if default_pw {
+            set_text(u.lbl_login, "⚠  Login awal: admin / admin123 — segera ganti password di tab Pengguna.");
+            colors.push((u.lbl_login, CLR_AMBER));
+        } else {
+            set_text(u.lbl_login, "✓  Login memakai akun yang terdaftar di tab Pengguna.");
+            colors.push((u.lbl_login, CLR_GREEN));
+        }
+
+        enable(u.btn_tunnel_start, !tunnel.running && on);
+        enable(u.btn_tunnel_stop, tunnel.running);
+
+        if let Ok(mut v) = ctx.value_colors.lock() {
+            v.retain(|(h, _)| *h == u.lbl_footer);
+            v.extend(colors);
+        }
+        for h in [u.lbl_state, u.lbl_web_v, u.lbl_rdp_v, u.lbl_net_v, u.lbl_sess_v, u.lbl_login, u.lbl_conn_hint, u.btn_service] {
+            unsafe {
+                RedrawWindow(h as HWND, null(), null_mut(), RDW_INVALIDATE | RDW_ERASE);
+            }
+        }
+
+        if rdp_was != diag.rdp_port_open {
+            apply_visibility();
+            layout_controls(hwnd);
+        }
     }
 
-    fn save_from_ui(hwnd: HWND, show_popup: bool) {
-        let Some(ctx) = CTX.get() else { return };
-        let mut cfg = ctx.state.get_config();
-        cfg.device_name = get_text(ctx.edt_device as HWND).trim().to_string();
-        cfg.public_domain = get_text(ctx.edt_domain as HWND).trim().to_string();
-        cfg.rdp_host_hint = get_text(ctx.edt_rdp_host as HWND).trim().to_string();
-        cfg.cloudflare_token = get_text(ctx.edt_cf_token as HWND).trim().to_string();
+    // ───────────────────────── Layanan remote (Mulai / Hentikan) ─────────────────────────
 
-        let mode_idx = unsafe { SendMessageW(ctx.cmb_mode as HWND, CB_GETCURSEL, 0, 0) };
+    fn service_on() -> bool {
+        SERVICE_ON.load(Ordering::Relaxed)
+    }
+
+    /// Menyalakan server web remote (+ Cloudflare Tunnel jika dipakai)
+    fn start_service(hwnd: HWND) -> Result<(), String> {
+        let Some(ctx) = CTX.get() else {
+            return Err("Aplikasi belum siap".into());
+        };
+        if service_on() {
+            return Ok(());
+        }
+        let cfg = ctx.state.get_config();
+        ctx.state.stop_signal.send_replace(false);
+        let listener = ctx
+            .rt
+            .block_on(tokio::net::TcpListener::bind(cfg.bind_addr.clone()))
+            .map_err(|e| {
+                format!(
+                    "Port {} tidak bisa dibuka — kemungkinan sedang dipakai aplikasi lain.\n\nDetail: {e}",
+                    web_port(&cfg.bind_addr)
+                )
+            })?;
+        let state = Arc::clone(&ctx.state);
+        let task = ctx.rt.spawn(async move {
+            let cfg = state.get_config();
+            if cfg.network_mode == NetworkMode::CloudflareTunnel && !cfg.cloudflare_token.trim().is_empty() {
+                let _ = state.tunnel.start_cloudflare(&cfg.cloudflare_token).await;
+            }
+            if let Err(e) = desktop_remote_server::serve_listener(state, listener).await {
+                tracing::error!("server error: {e}");
+            }
+        });
+        if let Ok(mut t) = SERVER_TASK.lock() {
+            *t = Some(task);
+        }
+        SERVICE_ON.store(true, Ordering::Relaxed);
+        let _ = platform::apply_prevent_sleep(cfg.prevent_sleep);
+        let _ = ctx
+            .state
+            .db
+            .add_audit("desktop-host", "service_started", "127.0.0.1", "Layanan remote dimulai");
+        on_service_changed(hwnd);
+        Ok(())
+    }
+
+    /// Mematikan server web, memutus semua sesi remote & tunnel
+    fn stop_service(hwnd: HWND) {
+        let Some(ctx) = CTX.get() else { return };
+        ctx.state.stop_signal.send_replace(true);
+        let task = SERVER_TASK.lock().ok().and_then(|mut t| t.take());
+        ctx.rt.block_on(async {
+            let _ = ctx.state.tunnel.stop().await;
+            if let Some(mut task) = task {
+                if tokio::time::timeout(Duration::from_secs(5), &mut task).await.is_err() {
+                    task.abort();
+                }
+            }
+        });
+        if SERVICE_ON.swap(false, Ordering::Relaxed) {
+            let _ = ctx
+                .state
+                .db
+                .add_audit("desktop-host", "service_stopped", "127.0.0.1", "Layanan remote dihentikan");
+        }
+        let _ = platform::apply_prevent_sleep(false);
+        on_service_changed(hwnd);
+    }
+
+    fn toggle_service(hwnd: HWND) {
+        if service_on() {
+            stop_service(hwnd);
+        } else if let Err(e) = start_service(hwnd) {
+            msg_box_icon(hwnd, "Remote Gagal Dimulai", &e, MB_ICONERROR);
+        }
+    }
+
+    fn on_service_changed(hwnd: HWND) {
+        let on = service_on();
+        set_tray_tip(
+            hwnd,
+            &if on {
+                format!("{APP_NAME} — remote AKTIF")
+            } else {
+                format!("{APP_NAME} — remote MATI")
+            },
+        );
+        refresh_status(hwnd, false);
+    }
+
+    /// Deteksi jika server berhenti sendiri (misal error)
+    fn check_service_alive() {
+        if !service_on() {
+            return;
+        }
+        let dead = SERVER_TASK
+            .lock()
+            .map(|t| t.as_ref().is_none_or(|h| h.is_finished()))
+            .unwrap_or(false);
+        if dead {
+            SERVICE_ON.store(false, Ordering::Relaxed);
+        }
+    }
+
+    // ───────────────────────── Update otomatis dari GitHub ─────────────────────────
+
+    fn set_footer_msg(msg: &str) {
+        if let Ok(mut m) = FOOTER_MSG.lock() {
+            *m = msg.to_string();
+        }
+    }
+
+    fn update_footer() {
+        let Some(ctx) = CTX.get() else { return };
+        let u = &ctx.ui;
+        let custom = FOOTER_MSG.lock().map(|m| m.clone()).unwrap_or_default();
+        let info = UPDATE_INFO.lock().ok().and_then(|i| i.clone());
+        let (txt, clr) = if !custom.is_empty() {
+            (custom, CLR_ACCENT)
+        } else if let (true, Some(i)) = (UPDATE_AVAIL.load(Ordering::Relaxed), &info) {
+            (format!("⬆  Versi baru v{} tersedia (sekarang v{CURRENT_VERSION})", i.version), CLR_ACCENT)
+        } else {
+            (format!("{APP_NAME} v{CURRENT_VERSION}"), CLR_MUTED)
+        };
+        if let Ok(mut v) = ctx.value_colors.lock() {
+            v.retain(|(h, _)| *h != u.lbl_footer);
+            v.push((u.lbl_footer, clr));
+        }
+        set_text(u.lbl_footer, &txt);
+        if let Some(i) = &info {
+            set_text(u.btn_do_update, &format!("Perbarui ke v{}", i.version));
+        }
+        unsafe {
+            RedrawWindow(u.lbl_footer as HWND, null(), null_mut(), RDW_INVALIDATE | RDW_ERASE);
+        }
+    }
+
+    /// Cek rilis terbaru di thread latar; hasil dikirim lewat WM_UPDATE_RESULT
+    fn check_update_async(hwnd: HWND, manual: bool) {
+        if UPDATE_BUSY.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        if manual {
+            set_footer_msg("Memeriksa update...");
+            update_footer();
+        }
+        let h = hwnd as isize;
+        std::thread::spawn(move || {
+            let code = match update::check_latest() {
+                Ok(Some(info)) => {
+                    if let Ok(mut i) = UPDATE_INFO.lock() {
+                        *i = Some(info);
+                    }
+                    1
+                }
+                Ok(None) => 0,
+                Err(e) => {
+                    if let Ok(mut m) = UPDATE_ERR.lock() {
+                        *m = format!("{e:#}");
+                    }
+                    2
+                }
+            };
+            unsafe {
+                PostMessageW(h as HWND, WM_UPDATE_RESULT, code, manual as LPARAM);
+            }
+        });
+    }
+
+    fn on_update_result(hwnd: HWND, code: usize, manual: bool) {
+        UPDATE_BUSY.store(false, Ordering::Relaxed);
+        set_footer_msg("");
+        let info = UPDATE_INFO.lock().ok().and_then(|i| i.clone());
+        match (code, info) {
+            (1, Some(info)) => {
+                UPDATE_AVAIL.store(true, Ordering::Relaxed);
+                apply_visibility();
+                update_footer();
+                if manual {
+                    start_update(hwnd);
+                } else if !UPDATE_NOTIFIED.swap(true, Ordering::Relaxed) {
+                    tray_balloon(
+                        hwnd,
+                        &format!("Update {APP_NAME} v{} tersedia", info.version),
+                        "Buka aplikasi lalu klik \"Perbarui\" di bagian bawah.",
+                    );
+                }
+            }
+            (2, _) => {
+                update_footer();
+                if manual {
+                    let err = UPDATE_ERR.lock().map(|e| e.clone()).unwrap_or_default();
+                    msg_box_icon(hwnd, "Gagal Memeriksa Update", &format!("Tidak bisa memeriksa update.\n\n{err}"), MB_ICONWARNING);
+                }
+            }
+            _ => {
+                update_footer();
+                if manual {
+                    msg_box(
+                        hwnd,
+                        "Sudah Versi Terbaru",
+                        &format!("Anda sudah memakai versi terbaru ({APP_NAME} v{CURRENT_VERSION})."),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Unduh & pasang update di thread latar, lalu restart otomatis
+    fn start_update(hwnd: HWND) {
+        let Some(ctx) = CTX.get() else { return };
+        let Some(info) = UPDATE_INFO.lock().ok().and_then(|i| i.clone()) else { return };
+        if info.asset_url.is_none() {
+            if confirm(
+                hwnd,
+                "Update Manual",
+                &format!("Rilis v{} belum menyertakan file .exe.\n\nBuka halaman unduhan di GitHub?", info.version),
+            ) {
+                open_url(&info.page_url);
+            }
+            return;
+        }
+        if !confirm(
+            hwnd,
+            &format!("Perbarui ke v{}?", info.version),
+            &format!(
+                "Versi baru {APP_NAME} v{} tersedia (sekarang v{CURRENT_VERSION}).\n\n\
+                 Aplikasi akan mengunduh versi baru, lalu menutup dan membuka ulang otomatis.\n\
+                 Sesi remote yang sedang aktif akan terputus sebentar.\n\nPerbarui sekarang?",
+                info.version
+            ),
+        ) {
+            return;
+        }
+        if UPDATE_BUSY.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        enable(ctx.ui.btn_do_update, false);
+        set_footer_msg("Mengunduh update... 0%");
+        update_footer();
+        let h = hwnd as isize;
+        std::thread::spawn(move || {
+            let mut last = u64::MAX;
+            let res = update::download_and_install(&info, |got, total| {
+                let pct = total.filter(|t| *t > 0).map(|t| got * 100 / t).unwrap_or(0);
+                if pct != last {
+                    last = pct;
+                    unsafe {
+                        PostMessageW(h as HWND, WM_UPDATE_PROGRESS, pct as WPARAM, 0);
+                    }
+                }
+            });
+            let ok = match res {
+                Ok(()) => 1,
+                Err(e) => {
+                    if let Ok(mut m) = UPDATE_ERR.lock() {
+                        *m = format!("{e:#}");
+                    }
+                    0
+                }
+            };
+            unsafe {
+                PostMessageW(h as HWND, WM_UPDATE_DONE, ok, 0);
+            }
+        });
+    }
+
+    fn on_update_done(hwnd: HWND, ok: bool) {
+        let Some(ctx) = CTX.get() else { return };
+        if !ok {
+            UPDATE_BUSY.store(false, Ordering::Relaxed);
+            enable(ctx.ui.btn_do_update, true);
+            set_footer_msg("");
+            update_footer();
+            let err = UPDATE_ERR.lock().map(|e| e.clone()).unwrap_or_default();
+            let page = UPDATE_INFO.lock().ok().and_then(|i| i.as_ref().map(|i| i.page_url.clone()));
+            if confirm(
+                hwnd,
+                "Update Gagal",
+                &format!("Update gagal dipasang:\n{err}\n\nBuka halaman unduhan untuk update manual?"),
+            ) {
+                if let Some(p) = page {
+                    open_url(&p);
+                }
+            }
+            return;
+        }
+        set_footer_msg("Memasang update & membuka ulang...");
+        update_footer();
+        // Matikan layanan agar port bebas untuk versi baru, lalu jalankan versi baru
+        stop_service(hwnd);
+        let spawned = std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).arg("--updated").spawn())
+            .is_ok();
+        if !spawned {
+            msg_box(hwnd, "Update Terpasang", "Update berhasil dipasang. Silakan buka ulang aplikasi.");
+        }
+        remove_tray_icon(hwnd);
+        unsafe {
+            DestroyWindow(hwnd);
+        }
+    }
+
+    fn save_from_ui(hwnd: HWND, show_popup: bool) -> bool {
+        let Some(ctx) = CTX.get() else { return false };
+        let u = &ctx.ui;
+        let mut cfg = ctx.state.get_config();
+        let name = get_text(u.edt_device).trim().to_string();
+        if !name.is_empty() {
+            cfg.device_name = name;
+        }
+        cfg.public_domain = get_text(u.edt_domain).trim().to_string();
+        cfg.rdp_host_hint = get_text(u.edt_rdphost).trim().to_string();
+        cfg.cloudflare_token = get_text(u.edt_token).trim().to_string();
+
+        let mode_idx = unsafe { SendMessageW(u.cmb_mode as HWND, CB_GETCURSEL, 0, 0) } as usize;
         cfg.network_mode = match mode_idx {
-            1 => NetworkMode::PublicDomain,
-            2 => NetworkMode::PrivateVpn,
-            _ => NetworkMode::CloudflareTunnel,
+            MODE_CLOUDFLARE => NetworkMode::CloudflareTunnel,
+            MODE_DOMAIN => NetworkMode::PublicDomain,
+            _ => NetworkMode::PrivateVpn,
         };
 
-        cfg.auto_start =
-            unsafe { SendMessageW(ctx.chk_autostart as HWND, BM_GETCHECK, 0, 0) } == 1;
-        cfg.prevent_sleep =
-            unsafe { SendMessageW(ctx.chk_antisleep as HWND, BM_GETCHECK, 0, 0) } == 1;
+        let want_autostart = is_checked(u.chk_autostart);
+        let autostart_changed = cfg.auto_start != want_autostart;
+        cfg.auto_start = want_autostart;
+        cfg.prevent_sleep = is_checked(u.chk_antisleep);
+        cfg.start_service_on_launch = is_checked(u.chk_service_launch);
 
         match ctx.state.update_config(cfg.clone()) {
             Ok(()) => {
-                let startup = platform::apply_windows_autostart(cfg.auto_start)
-                    .unwrap_or_else(|e| e.to_string());
+                let _ = platform::apply_prevent_sleep(cfg.prevent_sleep && service_on());
+                if cfg.network_mode != NetworkMode::CloudflareTunnel {
+                    let _ = ctx.rt.block_on(ctx.state.tunnel.stop());
+                }
+                let startup_msg = if autostart_changed {
+                    match platform::apply_windows_autostart(cfg.auto_start) {
+                        Ok(m) => format!("\n{m}"),
+                        Err(e) => format!("\n{e}"),
+                    }
+                } else {
+                    String::new()
+                };
                 let _ = ctx.state.db.add_audit(
                     "desktop-host",
                     "config_saved",
                     "127.0.0.1",
                     &format!("Domain={}, Mode={:?}", cfg.public_domain, cfg.network_mode),
                 );
-                refresh_status(true);
+                refresh_status(hwnd, true);
                 if show_popup {
-                    msg_box(
-                        hwnd,
-                        "Berhasil Disimpan",
-                        &format!("Konfigurasi tersimpan.\n{startup}"),
-                    );
+                    let mut body = format!("Pengaturan berhasil disimpan.{startup_msg}");
+                    if mode_idx == MODE_CLOUDFLARE && cfg.cloudflare_token.is_empty() {
+                        body.push_str("\n\nCatatan: token Cloudflare masih kosong, jadi tunnel belum bisa dihubungkan.");
+                    }
+                    msg_box(hwnd, "Tersimpan", &body);
                 }
+                true
             }
-            Err(e) => msg_box(hwnd, "Error", &format!("Gagal menyimpan konfigurasi: {e}")),
+            Err(e) => {
+                msg_box_icon(hwnd, "Gagal Menyimpan", &format!("Pengaturan gagal disimpan:\n{e}"), MB_ICONERROR);
+                false
+            }
         }
     }
 
-    fn add_tray_icon(hwnd: HWND) {
+    // ───────────────────────── System Tray ─────────────────────────
+
+    fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
         let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
         nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
         nid.hWnd = hwnd;
         nid.uID = 1;
+        nid
+    }
+
+    fn copy_into(dst: &mut [u16], s: &str) {
+        for (i, ch) in wide(s).iter().take(dst.len() - 1).enumerate() {
+            dst[i] = *ch;
+        }
+    }
+
+    fn add_tray_icon(hwnd: HWND) {
+        let mut nid = tray_data(hwnd);
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_TRAYICON;
-        nid.hIcon = unsafe { LoadIconW(null_mut(), IDI_APPLICATION) };
-        let tip = wide("Lufria Remote Host — Aktif (Klik 2x untuk buka)");
-        for (i, ch) in tip.iter().take(nid.szTip.len() - 1).enumerate() {
-            nid.szTip[i] = *ch;
-        }
+        nid.hIcon = match CTX.get() {
+            Some(c) => c.icon_small as _,
+            None => unsafe { LoadIconW(null_mut(), IDI_APPLICATION) },
+        };
+        copy_into(&mut nid.szTip, &format!("{APP_NAME} — berjalan (klik untuk membuka)"));
         unsafe {
             Shell_NotifyIconW(NIM_ADD, &nid);
         }
     }
 
+    fn set_tray_tip(hwnd: HWND, tip: &str) {
+        let mut nid = tray_data(hwnd);
+        nid.uFlags = NIF_TIP;
+        copy_into(&mut nid.szTip, tip);
+        unsafe {
+            Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
+    }
+
+    fn tray_balloon(hwnd: HWND, title: &str, body: &str) {
+        let mut nid = tray_data(hwnd);
+        nid.uFlags = NIF_INFO;
+        nid.dwInfoFlags = NIIF_INFO;
+        copy_into(&mut nid.szInfoTitle, title);
+        copy_into(&mut nid.szInfo, body);
+        unsafe {
+            Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
+    }
+
     fn remove_tray_icon(hwnd: HWND) {
-        let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
-        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-        nid.hWnd = hwnd;
-        nid.uID = 1;
+        let nid = tray_data(hwnd);
         unsafe {
             Shell_NotifyIconW(NIM_DELETE, &nid);
         }
     }
 
-    unsafe extern "system" fn wnd_proc(
-        hwnd: HWND,
-        msg: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
+    fn hide_to_tray(hwnd: HWND) {
+        unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+        if !TRAY_HINT_SHOWN.swap(true, Ordering::Relaxed) {
+            tray_balloon(
+                hwnd,
+                &format!("{APP_NAME} tetap berjalan"),
+                "PC ini masih bisa diremote. Klik ikon ini untuk membuka lagi, atau klik kanan → Keluar.",
+            );
+        }
+    }
+
+    fn show_window(hwnd: HWND) {
+        unsafe {
+            ShowWindow(hwnd, SW_RESTORE);
+            SetForegroundWindow(hwnd);
+        }
+    }
+
+    fn quit_app(hwnd: HWND) {
+        if !confirm(
+            hwnd,
+            &format!("Keluar dari {APP_NAME}?"),
+            "Jika keluar, PC ini tidak bisa diremote lewat browser sampai aplikasi dibuka lagi.\n\nYakin ingin keluar?",
+        ) {
+            return;
+        }
+        stop_service(hwnd);
+        remove_tray_icon(hwnd);
+        unsafe {
+            DestroyWindow(hwnd);
+        }
+    }
+
+    // ───────────────────────── Aksi tombol ─────────────────────────
+
+    fn on_copy(hwnd: HWND, btn: isize, field: isize) {
+        let text = get_text(field);
+        if copy_to_clipboard(hwnd, &text) {
+            set_text(btn, "Tersalin ✓");
+            unsafe {
+                SetTimer(hwnd, TIMER_COPY_RESET, 1500, None);
+            }
+        }
+    }
+
+    fn on_command(hwnd: HWND, id: usize, code: u32) {
+        let Some(ctx) = CTX.get() else { return };
+        let u = &ctx.ui;
+        match id {
+            ID_NAV_HOME => switch_tab(hwnd, TAB_HOME),
+            ID_NAV_SETTINGS => switch_tab(hwnd, TAB_SETTINGS),
+            ID_NAV_USERS => switch_tab(hwnd, TAB_USERS),
+            ID_BTN_SERVICE | ID_TRAY_TOGGLE => toggle_service(hwnd),
+            ID_BTN_CHECK_UPDATE => check_update_async(hwnd, true),
+            ID_BTN_DO_UPDATE => start_update(hwnd),
+            ID_BTN_OPEN_WEB | ID_TRAY_WEB => {
+                if !service_on() {
+                    if !confirm(
+                        hwnd,
+                        "Remote Sedang Mati",
+                        "Dashboard Web hanya bisa dibuka saat remote aktif.\n\nMulai remote sekarang?",
+                    ) {
+                        return;
+                    }
+                    if let Err(e) = start_service(hwnd) {
+                        msg_box_icon(hwnd, "Remote Gagal Dimulai", &e, MB_ICONERROR);
+                        return;
+                    }
+                }
+                let port = web_port(&ctx.state.get_config().bind_addr);
+                open_url(&format!("http://127.0.0.1:{port}/dashboard"));
+            }
+            ID_BTN_TRAY => hide_to_tray(hwnd),
+            ID_TRAY_SHOW => show_window(hwnd),
+            ID_TRAY_QUIT => quit_app(hwnd),
+            ID_BTN_COPY_LAN => on_copy(hwnd, u.btn_copy_lan, u.edt_lan),
+            ID_BTN_COPY_TS => on_copy(hwnd, u.btn_copy_ts, u.edt_ts),
+            ID_BTN_COPY_PUB => on_copy(hwnd, u.btn_copy_pub, u.edt_pub),
+            ID_CMB_MODE if code == CBN_SELCHANGE => {
+                let idx = (unsafe { SendMessageW(u.cmb_mode as HWND, CB_GETCURSEL, 0, 0) } as usize).min(2);
+                MODE.store(idx, Ordering::Relaxed);
+                set_text(u.lbl_mode_hint, mode_hint(idx));
+                apply_visibility();
+                layout_controls(hwnd);
+            }
+            ID_BTN_SAVE => {
+                save_from_ui(hwnd, true);
+            }
+            ID_BTN_TUNNEL_START => {
+                if !service_on() {
+                    msg_box_icon(hwnd, "Remote Sedang Mati", "Klik \"Mulai Remote\" di tab Beranda terlebih dahulu.", MB_ICONWARNING);
+                    return;
+                }
+                if get_text(u.edt_token).trim().is_empty() {
+                    msg_box_icon(
+                        hwnd,
+                        "Token Belum Diisi",
+                        "Tempel token Cloudflare Tunnel terlebih dahulu.\n\nCara mendapatkannya:\n\
+                         1. Buka dash.cloudflare.com → Zero Trust\n\
+                         2. Networks → Tunnels → Create a tunnel\n\
+                         3. Salin token yang diberikan, lalu tempel di sini",
+                        MB_ICONWARNING,
+                    );
+                    return;
+                }
+                if !save_from_ui(hwnd, false) {
+                    return;
+                }
+                let token = ctx.state.get_config().cloudflare_token;
+                match ctx.rt.block_on(ctx.state.tunnel.start_cloudflare(&token)) {
+                    Ok(st) => {
+                        refresh_status(hwnd, false);
+                        msg_box(hwnd, "Cloudflare Tunnel", &st.message);
+                    }
+                    Err(e) => msg_box_icon(hwnd, "Tunnel Gagal Dihubungkan", &format!("{e}"), MB_ICONERROR),
+                }
+            }
+            ID_BTN_TUNNEL_STOP => {
+                let _ = ctx.rt.block_on(ctx.state.tunnel.stop());
+                refresh_status(hwnd, false);
+                msg_box(hwnd, "Cloudflare Tunnel", "Tunnel sudah diputuskan.");
+            }
+            ID_BTN_ENABLE_RDP => match platform::enable_windows_rdp() {
+                Ok(m) => {
+                    refresh_status(hwnd, true);
+                    msg_box(hwnd, "Windows RDP", &m);
+                }
+                Err(_) => msg_box_icon(
+                    hwnd,
+                    "Perlu Izin Administrator",
+                    &format!(
+                        "Windows RDP belum bisa diaktifkan karena butuh hak Administrator.\n\n\
+                         Caranya:\n\
+                         1. Keluar dari {APP_NAME} (klik kanan ikon di tray → Keluar)\n\
+                         2. Klik kanan DesktopRemote.exe → Run as administrator\n\
+                         3. Klik \"Aktifkan RDP\" lagi"
+                    ),
+                    MB_ICONWARNING,
+                ),
+            },
+            ID_BTN_EXPORT_RDP => {
+                let cfg = ctx.state.get_config();
+                let diag = platform::collect_diagnostics(cfg.rdp_port);
+                let rdp_txt = preview::generate_rdp_file(&cfg, &diag, "admin");
+                let out_path = std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(|d| d.join("DesktopRemote.rdp")))
+                    .unwrap_or_else(|| ctx.state.data_dir.join("DesktopRemote.rdp"));
+                match std::fs::write(&out_path, rdp_txt) {
+                    Ok(()) => msg_box(
+                        hwnd,
+                        "File RDP Tersimpan",
+                        &format!(
+                            "File disimpan di:\n{}\n\nKirim file ini ke komputer lain, lalu klik 2x untuk terhubung lewat Remote Desktop Windows.",
+                            out_path.display()
+                        ),
+                    ),
+                    Err(e) => msg_box_icon(hwnd, "Gagal Menyimpan", &format!("File .rdp gagal dibuat: {e}"), MB_ICONERROR),
+                }
+            }
+            ID_BTN_ADD_USER => {
+                let name = get_text(u.edt_nu).trim().to_string();
+                let pass = get_text(u.edt_np);
+                if name.is_empty() || pass.len() < 4 {
+                    msg_box_icon(
+                        hwnd,
+                        "Data Belum Lengkap",
+                        "Isi username dan password (minimal 4 karakter).",
+                        MB_ICONWARNING,
+                    );
+                    return;
+                }
+                match ctx.state.db.create_user(&name, &name, &pass, "user") {
+                    Ok(()) => {
+                        set_text(u.edt_nu, "");
+                        set_text(u.edt_np, "");
+                        msg_box(
+                            hwnd,
+                            "Pengguna Ditambahkan",
+                            &format!("Pengguna '{}' berhasil dibuat dan sudah bisa login.", name.to_lowercase()),
+                        );
+                    }
+                    Err(e) => msg_box_icon(hwnd, "Gagal Menambah Pengguna", &format!("{e:#}"), MB_ICONERROR),
+                }
+            }
+            ID_BTN_CHANGE_PW => {
+                let p1 = get_text(u.edt_pw1);
+                let p2 = get_text(u.edt_pw2);
+                if p1.len() < 4 {
+                    msg_box_icon(hwnd, "Password Terlalu Pendek", "Password minimal 4 karakter.", MB_ICONWARNING);
+                    return;
+                }
+                if p1 != p2 {
+                    msg_box_icon(hwnd, "Password Tidak Sama", "Kedua kolom password harus sama.", MB_ICONWARNING);
+                    return;
+                }
+                match ctx.state.db.update_password_by_username("admin", &p1) {
+                    Ok(()) => {
+                        set_text(u.edt_pw1, "");
+                        set_text(u.edt_pw2, "");
+                        let _ = ctx.state.db.add_audit(
+                            "desktop-host",
+                            "admin_password_changed",
+                            "127.0.0.1",
+                            "Password admin diganti dari aplikasi desktop",
+                        );
+                        refresh_status(hwnd, true);
+                        msg_box(hwnd, "Password Diganti", "Password admin berhasil diganti.");
+                    }
+                    Err(e) => msg_box_icon(hwnd, "Gagal Mengganti Password", &format!("{e:#}"), MB_ICONERROR),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         match msg {
             WM_GETMINMAXINFO => {
                 let mmi = lparam as *mut MINMAXINFO;
                 if !mmi.is_null() {
+                    let max_h = unsafe { GetSystemMetrics(SM_CYFULLSCREEN) };
                     unsafe {
-                        (*mmi).ptMinTrackSize.x = MIN_W;
-                        (*mmi).ptMinTrackSize.y = MIN_H;
+                        (*mmi).ptMinTrackSize.x = sc(MIN_W);
+                        (*mmi).ptMinTrackSize.y = sc(MIN_H).min(max_h.max(300));
                     }
                 }
                 0
@@ -497,44 +1784,70 @@ mod win_gui {
                 layout_controls(hwnd);
                 0
             }
-            WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
-                if let Some(ctx) = CTX.get() {
-                    let hdc = wparam as HDC;
-                    let ctrl = lparam as isize;
-                    unsafe {
-                        if ctrl == ctx.edt_preview {
-                            return DefWindowProcW(hwnd, msg, wparam, lparam);
-                        }
-                        SetBkMode(hdc, TRANSPARENT as i32);
-                        if ctrl == ctx.lbl_sub || ctrl == ctx.lbl_tips {
-                            SetTextColor(hdc, CLR_MUTED);
-                        } else {
-                            SetTextColor(hdc, CLR_TEXT);
-                        }
-                        return ctx.bg_brush as LRESULT;
-                    }
-                }
-                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            WM_PAINT => {
+                paint(hwnd);
+                0
             }
+            WM_DRAWITEM => {
+                let dis = lparam as *const DRAWITEMSTRUCT;
+                if !dis.is_null() {
+                    draw_button(unsafe { &*dis });
+                    return 1;
+                }
+                0
+            }
+            WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => match ctl_color(wparam as HDC, lparam as isize) {
+                Some(r) => r,
+                None => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+            },
             WM_TIMER => {
                 if wparam == TIMER_REFRESH {
-                    refresh_status(false);
+                    refresh_status(hwnd, false);
+                } else if wparam == TIMER_UPDATE_FIRST {
+                    unsafe {
+                        KillTimer(hwnd, TIMER_UPDATE_FIRST);
+                    }
+                    check_update_async(hwnd, false);
+                } else if wparam == TIMER_UPDATE {
+                    check_update_async(hwnd, false);
+                } else if wparam == TIMER_COPY_RESET {
+                    unsafe {
+                        KillTimer(hwnd, TIMER_COPY_RESET);
+                    }
+                    if let Some(ctx) = CTX.get() {
+                        for b in [ctx.ui.btn_copy_lan, ctx.ui.btn_copy_ts, ctx.ui.btn_copy_pub] {
+                            set_text(b, "Salin");
+                        }
+                    }
                 }
+                0
+            }
+            WM_UPDATE_RESULT => {
+                on_update_result(hwnd, wparam, lparam != 0);
+                0
+            }
+            WM_UPDATE_PROGRESS => {
+                set_footer_msg(&format!("Mengunduh update... {wparam}%"));
+                update_footer();
+                0
+            }
+            WM_UPDATE_DONE => {
+                on_update_done(hwnd, wparam == 1);
                 0
             }
             WM_TRAYICON => {
                 let ev = (lparam & 0xFFFF) as u32;
-                if ev == WM_LBUTTONDBLCLK {
-                    unsafe {
-                        ShowWindow(hwnd, SW_RESTORE);
-                        SetForegroundWindow(hwnd);
-                    }
+                if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
+                    show_window(hwnd);
                 } else if ev == WM_RBUTTONUP {
                     unsafe {
                         let menu = CreatePopupMenu();
-                        let s1 = wide("Buka Lufria Remote Host");
-                        let s2 = wide("Buka Web Dashboard (Browser)");
-                        let s3 = wide("Keluar (Matikan Host)");
+                        let s1 = wide(&format!("Buka {APP_NAME}"));
+                        let s2 = wide("Buka Dashboard Web");
+                        let s3 = wide("Keluar");
+                        let s0 = wide(if service_on() { "Hentikan Remote" } else { "Mulai Remote" });
+                        AppendMenuW(menu, MF_STRING, ID_TRAY_TOGGLE, s0.as_ptr());
+                        AppendMenuW(menu, MF_SEPARATOR, 0, null());
                         AppendMenuW(menu, MF_STRING, ID_TRAY_SHOW, s1.as_ptr());
                         AppendMenuW(menu, MF_STRING, ID_TRAY_WEB, s2.as_ptr());
                         AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -542,15 +1855,7 @@ mod win_gui {
                         let mut pt = std::mem::zeroed();
                         GetCursorPos(&mut pt);
                         SetForegroundWindow(hwnd);
-                        TrackPopupMenu(
-                            menu,
-                            TPM_LEFTALIGN | TPM_BOTTOMALIGN,
-                            pt.x,
-                            pt.y,
-                            0,
-                            hwnd,
-                            null(),
-                        );
+                        TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, null());
                         DestroyMenu(menu);
                     }
                 }
@@ -558,101 +1863,12 @@ mod win_gui {
             }
             WM_COMMAND => {
                 let id = wparam & 0xFFFF;
-                match id {
-                    ID_BTN_OPEN_WEB | ID_TRAY_WEB => open_url("http://127.0.0.1:8787"),
-                    ID_BTN_REFRESH_NET => refresh_status(true),
-                    ID_BTN_SAVE => save_from_ui(hwnd, true),
-                    ID_BTN_START_TUNNEL => {
-                        if let Some(ctx) = CTX.get() {
-                            save_from_ui(hwnd, false);
-                            let token = ctx.state.get_config().cloudflare_token;
-                            match ctx.rt.block_on(ctx.state.tunnel.start_cloudflare(&token)) {
-                                Ok(st) => {
-                                    refresh_status(false);
-                                    msg_box(hwnd, "Cloudflare Tunnel", &st.message);
-                                }
-                                Err(e) => msg_box(hwnd, "Gagal Start Tunnel", &format!("{e}")),
-                            }
-                        }
-                    }
-                    ID_BTN_STOP_TUNNEL => {
-                        if let Some(ctx) = CTX.get() {
-                            let _ = ctx.rt.block_on(ctx.state.tunnel.stop());
-                            refresh_status(false);
-                            msg_box(hwnd, "Cloudflare Tunnel", "Tunnel dihentikan.");
-                        }
-                    }
-                    ID_BTN_ENABLE_RDP => match platform::enable_windows_rdp() {
-                        Ok(m) => {
-                            refresh_status(true);
-                            msg_box(hwnd, "Windows RDP", &m);
-                        }
-                        Err(e) => msg_box(hwnd, "Windows RDP", &format!("{e}")),
-                    },
-                    ID_BTN_EXPORT_RDP => {
-                        if let Some(ctx) = CTX.get() {
-                            let cfg = ctx.state.get_config();
-                            let diag = platform::collect_diagnostics(cfg.rdp_port);
-                            let rdp_txt = preview::generate_rdp_file(&cfg, &diag, "admin");
-                            let out_path = std::env::current_exe()
-                                .ok()
-                                .and_then(|p| p.parent().map(|d| d.join("LufriaRemote.rdp")))
-                                .unwrap_or_else(|| ctx.state.data_dir.join("LufriaRemote.rdp"));
-                            match std::fs::write(&out_path, rdp_txt) {
-                                Ok(()) => msg_box(
-                                    hwnd,
-                                    "File .rdp Dibuat",
-                                    &format!("File RDP disimpan di:\n{}", out_path.display()),
-                                ),
-                                Err(e) => msg_box(hwnd, "Error", &format!("Gagal menulis .rdp: {e}")),
-                            }
-                        }
-                    }
-                    ID_BTN_ADD_USER => {
-                        if let Some(ctx) = CTX.get() {
-                            let u = get_text(ctx.edt_new_user as HWND);
-                            let p = get_text(ctx.edt_new_pass as HWND);
-                            match ctx.state.db.create_user(&u, &u, &p, "user") {
-                                Ok(()) => {
-                                    set_text(ctx.edt_new_user as HWND, "");
-                                    set_text(ctx.edt_new_pass as HWND, "");
-                                    msg_box(
-                                        hwnd,
-                                        "User Dibuat",
-                                        &format!(
-                                            "User '{}' berhasil ditambahkan dan bisa login lewat Web Portal.",
-                                            u.trim()
-                                        ),
-                                    );
-                                }
-                                Err(e) => msg_box(hwnd, "Gagal Tambah User", &format!("{e}")),
-                            }
-                        }
-                    }
-                    ID_BTN_MINIMIZE_TRAY => unsafe {
-                        ShowWindow(hwnd, SW_HIDE);
-                    },
-                    ID_TRAY_SHOW => unsafe {
-                        ShowWindow(hwnd, SW_RESTORE);
-                        SetForegroundWindow(hwnd);
-                    },
-                    ID_TRAY_QUIT => {
-                        if let Some(ctx) = CTX.get() {
-                            let _ = ctx.rt.block_on(ctx.state.tunnel.stop());
-                        }
-                        remove_tray_icon(hwnd);
-                        unsafe {
-                            DestroyWindow(hwnd);
-                        }
-                    }
-                    _ => {}
-                }
+                let code = ((wparam >> 16) & 0xFFFF) as u32;
+                on_command(hwnd, id, code);
                 0
             }
             WM_CLOSE => {
-                unsafe {
-                    ShowWindow(hwnd, SW_HIDE);
-                }
+                hide_to_tray(hwnd);
                 0
             }
             WM_DESTROY => {
@@ -666,319 +1882,349 @@ mod win_gui {
         }
     }
 
-    pub fn run_native_window(state: Arc<CoreState>, rt: Handle) {
+    // ───────────────────────── Pembuatan jendela ─────────────────────────
+
+    /// Aktifkan tampilan modern Windows (Common Controls v6) & mode DPI-aware saat runtime.
+    /// Manifest disimpan sebagai resource ID 2 agar tidak bentrok dengan manifest bawaan toolchain Rust.
+    fn enable_modern_look() {
+        use windows_sys::Win32::System::ApplicationInstallationAndServicing::{
+            ActivateActCtx, CreateActCtxW, ACTCTXW,
+        };
+        use windows_sys::Win32::System::WindowsProgramming::{
+            ACTCTX_FLAG_HMODULE_VALID, ACTCTX_FLAG_RESOURCE_NAME_VALID,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::SetProcessDPIAware;
+        unsafe {
+            SetProcessDPIAware();
+            let exe = std::env::current_exe()
+                .map(|p| wide(&p.to_string_lossy()))
+                .unwrap_or_else(|_| wide(""));
+            let mut ctx: ACTCTXW = std::mem::zeroed();
+            ctx.cbSize = std::mem::size_of::<ACTCTXW>() as u32;
+            ctx.dwFlags = ACTCTX_FLAG_RESOURCE_NAME_VALID | ACTCTX_FLAG_HMODULE_VALID;
+            ctx.lpSource = exe.as_ptr();
+            ctx.hModule = GetModuleHandleW(null());
+            ctx.lpResourceName = 2usize as *const u16;
+            let h = CreateActCtxW(&ctx);
+            if !h.is_null() && h as isize != -1 {
+                let mut cookie = 0usize;
+                ActivateActCtx(h, &mut cookie);
+            }
+        }
+    }
+
+    /// Setelah update: tunggu versi lama benar-benar tertutup (maks. 20 detik)
+    pub fn wait_for_previous_instance_exit() {
+        let cls = wide(WINDOW_CLASS);
+        for _ in 0..80 {
+            if unsafe { FindWindowW(cls.as_ptr(), null()) }.is_null() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        // beri jeda agar port server lama benar-benar dilepas
+        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    pub fn run_native_window(state: Arc<CoreState>, rt: Handle, just_updated: bool) {
         let cfg = state.get_config();
         let diag = platform::collect_diagnostics(cfg.rdp_port);
         let class_name = wide(WINDOW_CLASS);
-        let title = wide("Lufria Remote Host — Control Center (100% Rust)");
+        let title = wide(APP_NAME);
+        enable_modern_look();
 
         unsafe {
-            let bg_brush: HBRUSH = CreateSolidBrush(CLR_BG);
+            // DPI layar (aplikasi DPI-aware lewat manifest)
+            let sdc = GetDC(null_mut());
+            if !sdc.is_null() {
+                DPI.store(GetDeviceCaps(sdc, LOGPIXELSX as i32).max(96), Ordering::Relaxed);
+                ReleaseDC(null_mut(), sdc);
+            }
+
+            let br_bg = CreateSolidBrush(CLR_BG);
+            let br_card = CreateSolidBrush(CLR_CARD);
+            let br_field = CreateSolidBrush(CLR_FIELD);
             let hinst = GetModuleHandleW(null());
+            let res_icon = 1usize as *const u16;
+            let mut icon_big = LoadIconW(hinst, res_icon);
+            if icon_big.is_null() {
+                icon_big = LoadIconW(null_mut(), IDI_APPLICATION);
+            }
+            let mut icon_small = LoadImageW(
+                hinst,
+                res_icon,
+                IMAGE_ICON,
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON),
+                LR_DEFAULTCOLOR,
+            );
+            if icon_small.is_null() {
+                icon_small = icon_big;
+            }
+
             let wc = WNDCLASSW {
                 style: 0,
                 lpfnWndProc: Some(wnd_proc),
                 cbClsExtra: 0,
                 cbWndExtra: 0,
                 hInstance: hinst,
-                hIcon: LoadIconW(null_mut(), IDI_APPLICATION),
+                hIcon: icon_big,
                 hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-                hbrBackground: if bg_brush.is_null() {
-                    (COLOR_WINDOW + 1) as _
-                } else {
-                    bg_brush
-                },
+                hbrBackground: br_bg,
                 lpszMenuName: null(),
                 lpszClassName: class_name.as_ptr(),
             };
             RegisterClassW(&wc);
 
+            let max_h = GetSystemMetrics(SM_CYFULLSCREEN);
             let hwnd = CreateWindowExW(
                 0,
                 class_name.as_ptr(),
                 title.as_ptr(),
-                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
-                840,
-                695,
+                sc(START_W),
+                sc(START_H).min(max_h.max(400)),
                 null_mut(),
                 null_mut(),
                 hinst,
                 null(),
             );
             if hwnd.is_null() {
-                show_error_box(
-                    "Lufria Remote Host",
-                    "Gagal membuat jendela Windows utama (CreateWindowExW returned null).",
-                );
+                show_error_box(APP_NAME, "Gagal membuat jendela utama aplikasi.");
                 return;
             }
 
-            let font_name = wide("Segoe UI");
-            let font_title = CreateFontW(
-                -19, 0, 0, 0, FW_BOLD as i32, 0, 0, 0, DEFAULT_CHARSET as u32,
-                OUT_DEFAULT_PRECIS as u32, 0, 0, DEFAULT_PITCH as u32, font_name.as_ptr(),
-            );
-            let font_semi = CreateFontW(
-                -14, 0, 0, 0, FW_SEMIBOLD as i32, 0, 0, 0, DEFAULT_CHARSET as u32,
-                OUT_DEFAULT_PRECIS as u32, 0, 0, DEFAULT_PITCH as u32, font_name.as_ptr(),
-            );
-            let font_reg = CreateFontW(
-                -14, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as u32,
-                OUT_DEFAULT_PRECIS as u32, 0, 0, DEFAULT_PITCH as u32, font_name.as_ptr(),
-            );
-            let font_mono_name = wide("Consolas");
-            let font_mono = CreateFontW(
-                -13, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as u32,
-                OUT_DEFAULT_PRECIS as u32, 0, 0, DEFAULT_PITCH as u32, font_mono_name.as_ptr(),
-            );
+            let f_title = make_font(24, FW_BOLD as i32, "Segoe UI");
+            let f_head = make_font(16, FW_SEMIBOLD as i32, "Segoe UI");
+            let f_state = make_font(17, FW_SEMIBOLD as i32, "Segoe UI");
+            let f_reg = make_font(14, FW_NORMAL as i32, "Segoe UI");
+            let f_btn = make_font(14, FW_SEMIBOLD as i32, "Segoe UI");
+            let f_small = make_font(13, FW_NORMAL as i32, "Segoe UI");
+            let f_mono = make_font(14, FW_NORMAL as i32, "Consolas");
 
-            let f_reg = if font_reg.is_null() { GetStockObject(DEFAULT_GUI_FONT) } else { font_reg };
-            let f_semi = if font_semi.is_null() { f_reg } else { font_semi };
-            let f_title = if font_title.is_null() { f_semi } else { font_title };
-            let f_mono = if font_mono.is_null() { f_reg } else { font_mono };
+            let mut b = Builder { parent: hwnd, reg: Vec::new() };
+            let home = Some(TAB_HOME);
+            let sett = Some(TAB_SETTINGS);
+            let users = Some(TAB_USERS);
+            let a = Cond::Always;
 
-            let lbl_title = create_ctrl(0, "STATIC", "Lufria Remote Host", 0, hwnd, 0, f_title);
-            let lbl_sub = create_ctrl(
-                0,
-                "STATIC",
-                "Remote PC Windows lewat Web Browser & RDP Native (Single .exe — 100% Rust)",
-                0,
-                hwnd,
-                0,
+            // ── Global ──
+            let lbl_title = b.label(None, a, Kind::OnGray, APP_NAME, f_title);
+            let lbl_sub = b.label(
+                None,
+                a,
+                Kind::MutedGray,
+                "Kendalikan PC ini dari HP, laptop, atau browser di perangkat lain.",
                 f_reg,
             );
-            let btn_open_web = create_ctrl(
-                0,
-                "BUTTON",
-                "Buka Web Dashboard",
-                BS_PUSHBUTTON as u32 | WS_TABSTOP,
-                hwnd,
-                ID_BTN_OPEN_WEB,
-                f_semi,
-            );
+            let btn_open_web = b.owner_button(None, a, Kind::OnGray, "Buka Dashboard Web", ID_BTN_OPEN_WEB, f_btn);
+            let nav = [
+                b.owner_button(None, a, Kind::OnGray, "Beranda", ID_NAV_HOME, f_btn),
+                b.owner_button(None, a, Kind::OnGray, "Pengaturan", ID_NAV_SETTINGS, f_btn),
+                b.owner_button(None, a, Kind::OnGray, "Pengguna", ID_NAV_USERS, f_btn),
+            ];
+            let lbl_footer = b.label(None, a, Kind::ValueGray, "", f_small);
+            let btn_check_update = b.button(None, Cond::NoUpdate, Kind::OnGray, "Cek Update", ID_BTN_CHECK_UPDATE, f_reg);
+            let btn_do_update = b.owner_button(None, Cond::UpdateAvail, Kind::OnGray, "Perbarui Sekarang", ID_BTN_DO_UPDATE, f_btn);
+            let btn_tray = b.button(None, a, Kind::OnGray, "Sembunyikan ke Tray", ID_BTN_TRAY, f_reg);
 
-            let grp_access = create_ctrl(
-                0,
-                "BUTTON",
-                " Status Host & Alamat Akses (IP Private LAN, Tailscale VPN, Domain) ",
-                BS_GROUPBOX as u32,
-                hwnd,
-                0,
-                f_semi,
-            );
-            let lbl_status = create_ctrl(0, "STATIC", "Memuat status...", 0, hwnd, 0, f_semi);
-            let btn_refresh_net = create_ctrl(
-                0,
-                "BUTTON",
-                "Refresh IP",
-                BS_PUSHBUTTON as u32 | WS_TABSTOP,
-                hwnd,
-                ID_BTN_REFRESH_NET,
+            // ── Beranda: status ──
+            let lbl_state = b.label(home, a, Kind::Value, "Memeriksa status...", f_state);
+            let btn_service = b.owner_button(home, a, Kind::Card, "▶   Mulai Remote", ID_BTN_SERVICE, f_btn);
+            let lbl_web_k = b.label(home, a, Kind::CardMuted, "Remote lewat browser", f_reg);
+            let lbl_web_v = b.label(home, a, Kind::Value, "", f_btn);
+            let lbl_rdp_k = b.label(home, a, Kind::CardMuted, "Windows RDP", f_reg);
+            let lbl_rdp_v = b.label(home, a, Kind::Value, "", f_btn);
+            let btn_enable_rdp = b.button(home, Cond::RdpOff, Kind::Ctrl, "Aktifkan RDP", ID_BTN_ENABLE_RDP, f_reg);
+            let lbl_net_k = b.label(home, a, Kind::CardMuted, "Akses internet", f_reg);
+            let lbl_net_v = b.label(home, a, Kind::Value, "", f_btn);
+            let lbl_sess_k = b.label(home, a, Kind::CardMuted, "Sedang terhubung", f_reg);
+            let lbl_sess_v = b.label(home, a, Kind::Value, "", f_reg);
+
+            // ── Beranda: cara menghubungkan ──
+            let lbl_conn_title = b.label(home, a, Kind::Card, "Cara menghubungkan", f_head);
+            let lbl_conn_hint = b.label(
+                home,
+                a,
+                Kind::Value,
+                "Buka salah satu alamat di bawah lewat browser di perangkat lain, lalu login.",
                 f_reg,
             );
-            let edt_preview = create_ctrl(
-                WS_EX_CLIENTEDGE,
-                "EDIT",
-                "Memuat alamat akses...",
-                ES_MULTILINE as u32 | ES_READONLY as u32 | ES_AUTOHSCROLL as u32 | WS_VSCROLL | WS_BORDER,
-                hwnd,
-                0,
-                f_mono,
-            );
-            let lbl_sessions = create_ctrl(0, "STATIC", "Memeriksa sesi aktif...", 0, hwnd, 0, f_reg);
+            let lbl_lan_k = b.label(home, a, Kind::Card, "WiFi / jaringan sama", f_reg);
+            let edt_lan = b.field(home, f_mono);
+            let btn_copy_lan = b.button(home, a, Kind::Ctrl, "Salin", ID_BTN_COPY_LAN, f_reg);
+            let lbl_ts_k = b.label(home, a, Kind::Card, "Tailscale VPN", f_reg);
+            let edt_ts = b.field(home, f_mono);
+            let btn_copy_ts = b.button(home, a, Kind::Ctrl, "Salin", ID_BTN_COPY_TS, f_reg);
+            let lbl_pub_k = b.label(home, a, Kind::Card, "Internet (publik)", f_reg);
+            let edt_pub = b.field(home, f_mono);
+            let btn_copy_pub = b.button(home, a, Kind::Ctrl, "Salin", ID_BTN_COPY_PUB, f_reg);
+            let lbl_rdpaddr_k = b.label(home, a, Kind::Card, "Aplikasi Remote Desktop", f_reg);
+            let edt_rdpaddr = b.field(home, f_mono);
+            let btn_export_rdp = b.button(home, a, Kind::Ctrl, "Simpan file .rdp", ID_BTN_EXPORT_RDP, f_reg);
+            let lbl_login = b.label(home, a, Kind::Value, "", f_reg);
 
-            let grp_setup = create_ctrl(
-                0,
-                "BUTTON",
-                " Konfigurasi Jaringan, Cloudflare Tunnel & Startup ",
-                BS_GROUPBOX as u32,
-                hwnd,
-                0,
-                f_semi,
-            );
-            let lbl_device = create_ctrl(0, "STATIC", "Nama Perangkat Host:", 0, hwnd, 0, f_reg);
-            let edt_device = create_ctrl(
-                WS_EX_CLIENTEDGE,
-                "EDIT",
-                &cfg.device_name,
-                WS_TABSTOP | ES_AUTOHSCROLL as u32,
-                hwnd,
-                0,
-                f_reg,
-            );
+            // ── Pengaturan: umum ──
+            let lbl_gen_title = b.label(sett, a, Kind::Card, "Umum", f_head);
+            let lbl_device_k = b.label(sett, a, Kind::Card, "Nama PC", f_reg);
+            let edt_device = b.edit(sett, a, &cfg.device_name, 0, "Nama yang tampil di Dashboard Web", f_reg);
+            let chk_autostart = b.checkbox(sett, "Jalankan saat Windows menyala", cfg.auto_start, f_reg);
+            let chk_service_launch = b.checkbox(sett, "Langsung aktifkan remote", cfg.start_service_on_launch, f_reg);
+            let chk_antisleep = b.checkbox(sett, "Cegah PC masuk mode Sleep", cfg.prevent_sleep, f_reg);
 
-            let lbl_mode = create_ctrl(0, "STATIC", "Mode Jaringan Utama:", 0, hwnd, 0, f_reg);
-            let cmb_mode = create_ctrl(
+            // ── Pengaturan: akses dari luar ──
+            let lbl_acc_title = b.label(sett, a, Kind::Card, "Akses dari luar jaringan", f_head);
+            let lbl_mode_k = b.label(sett, a, Kind::Card, "Cara akses", f_reg);
+            let cmb_mode = b.add(
+                sett,
+                a,
+                Kind::Ctrl,
                 0,
                 "COMBOBOX",
                 "",
-                WS_TABSTOP | CBS_DROPDOWNLIST as u32,
-                hwnd,
-                0,
+                WS_TABSTOP | CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
+                ID_CMB_MODE,
                 f_reg,
             );
             for opt in [
-                "Cloudflare Tunnel (HTTPS otomatis, tanpa buka port)",
-                "Domain / IP Public (Reverse Proxy + TLS)",
-                "IP Private (Jaringan LAN Sama / Tailscale VPN)",
+                "Jaringan lokal / Tailscale (disarankan)",
+                "Internet lewat Cloudflare Tunnel",
+                "Internet lewat domain sendiri (lanjutan)",
             ] {
                 let w = wide(opt);
-                SendMessageW(cmb_mode, CB_ADDSTRING, 0, w.as_ptr() as LPARAM);
+                SendMessageW(cmb_mode as HWND, CB_ADDSTRING, 0, w.as_ptr() as LPARAM);
             }
-            let sel = match cfg.network_mode {
-                NetworkMode::CloudflareTunnel => 0,
-                NetworkMode::PublicDomain => 1,
-                NetworkMode::PrivateVpn => 2,
+            let mode = mode_from_cfg(&cfg.network_mode);
+            MODE.store(mode, Ordering::Relaxed);
+            SendMessageW(cmb_mode as HWND, CB_SETCURSEL, mode, 0);
+            let lbl_mode_hint = b.para(sett, a, Kind::CardMuted, mode_hint(mode), f_small);
+
+            let lbl_token_k = b.label(sett, Cond::Cloudflare, Kind::Card, "Token Cloudflare", f_reg);
+            let edt_token = b.edit(sett, Cond::Cloudflare, &cfg.cloudflare_token, ES_PASSWORD as u32, "Tempel token tunnel di sini", f_reg);
+            let btn_tunnel_start = b.button(sett, Cond::Cloudflare, Kind::Ctrl, "Hubungkan", ID_BTN_TUNNEL_START, f_reg);
+            let btn_tunnel_stop = b.button(sett, Cond::Cloudflare, Kind::Ctrl, "Putuskan", ID_BTN_TUNNEL_STOP, f_reg);
+            let lbl_token_help = b.para(
+                sett,
+                Cond::Cloudflare,
+                Kind::CardMuted,
+                "Token didapat di dash.cloudflare.com → Zero Trust → Networks → Tunnels.",
+                f_small,
+            );
+            let lbl_domain_k = b.label(sett, Cond::NotLocal, Kind::Card, "Alamat domain", f_reg);
+            let edt_domain = b.edit(sett, Cond::NotLocal, &cfg.public_domain, 0, "contoh: remote.domainanda.com", f_reg);
+
+            let rdp_hint = if cfg.rdp_host_hint.trim() == "100.64.0.10" {
+                String::new()
+            } else {
+                cfg.rdp_host_hint.clone()
             };
-            SendMessageW(cmb_mode, CB_SETCURSEL, sel, 0);
+            let auto_ip = diag.tailscale_ip.clone().unwrap_or_else(|| diag.local_ip.clone());
+            let lbl_rdphost_k = b.label(sett, a, Kind::Card, "Alamat RDP (opsional)", f_reg);
+            let edt_rdphost = b.edit(sett, a, &rdp_hint, 0, &format!("Kosongkan untuk otomatis ({auto_ip})"), f_reg);
+            let btn_save = b.owner_button(sett, a, Kind::OnGray, "Simpan Pengaturan", ID_BTN_SAVE, f_btn);
 
-            let lbl_domain = create_ctrl(0, "STATIC", "Domain Publik Web:", 0, hwnd, 0, f_reg);
-            let edt_domain = create_ctrl(
-                WS_EX_CLIENTEDGE,
-                "EDIT",
-                &cfg.public_domain,
-                WS_TABSTOP | ES_AUTOHSCROLL as u32,
-                hwnd,
-                0,
+            // ── Pengguna ──
+            let lbl_add_title = b.label(users, a, Kind::Card, "Tambah pengguna", f_head);
+            let lbl_add_hint = b.label(
+                users,
+                a,
+                Kind::CardMuted,
+                "Beri setiap orang akun sendiri supaya jelas siapa yang sedang meremote PC ini.",
                 f_reg,
             );
+            let lbl_nu_k = b.label(users, a, Kind::Card, "Username", f_reg);
+            let edt_nu = b.edit(users, a, "", 0, "misal: budi", f_reg);
+            let lbl_np_k = b.label(users, a, Kind::Card, "Password", f_reg);
+            let edt_np = b.edit(users, a, "", ES_PASSWORD as u32, "min. 4 karakter", f_reg);
+            let btn_add_user = b.button(users, a, Kind::Ctrl, "+ Tambah Pengguna", ID_BTN_ADD_USER, f_reg);
 
-            let initial_rdp_hint =
-                if cfg.rdp_host_hint.trim().is_empty() || cfg.rdp_host_hint == "100.64.0.10" {
-                    diag.tailscale_ip
-                        .clone()
-                        .unwrap_or_else(|| diag.local_ip.clone())
-                } else {
-                    cfg.rdp_host_hint.clone()
-                };
-            let lbl_rdp_host = create_ctrl(0, "STATIC", "IP / Host RDP Native:", 0, hwnd, 0, f_reg);
-            let edt_rdp_host = create_ctrl(
-                WS_EX_CLIENTEDGE,
-                "EDIT",
-                &initial_rdp_hint,
-                WS_TABSTOP | ES_AUTOHSCROLL as u32,
-                hwnd,
-                0,
+            let lbl_pw_title = b.label(users, a, Kind::Card, "Ganti password admin", f_head);
+            let lbl_pw_hint = b.label(
+                users,
+                a,
+                Kind::CardMuted,
+                "Sangat disarankan jika masih memakai password bawaan (admin123).",
                 f_reg,
             );
-
-            let lbl_cf_token = create_ctrl(0, "STATIC", "Cloudflare Tunnel Token:", 0, hwnd, 0, f_reg);
-            let edt_cf_token = create_ctrl(
-                WS_EX_CLIENTEDGE,
-                "EDIT",
-                &cfg.cloudflare_token,
-                WS_TABSTOP | ES_AUTOHSCROLL as u32 | ES_PASSWORD as u32,
-                hwnd,
-                0,
-                f_reg,
+            let lbl_pw1_k = b.label(users, a, Kind::Card, "Password baru", f_reg);
+            let edt_pw1 = b.edit(users, a, "", ES_PASSWORD as u32, "", f_reg);
+            let lbl_pw2_k = b.label(users, a, Kind::Card, "Ulangi password", f_reg);
+            let edt_pw2 = b.edit(users, a, "", ES_PASSWORD as u32, "", f_reg);
+            let btn_change_pw = b.button(users, a, Kind::Ctrl, "Ganti Password", ID_BTN_CHANGE_PW, f_reg);
+            let lbl_users_note = b.para(
+                users,
+                a,
+                Kind::MutedGray,
+                "Untuk melihat semua pengguna, memutus perangkat yang terhubung, dan riwayat aktivitas, klik \"Buka Dashboard Web\".",
+                f_small,
             );
 
-            let chk_autostart = create_ctrl(
-                0,
-                "BUTTON",
-                "Jalankan saat Windows Startup",
-                BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
-                hwnd,
-                0,
-                f_reg,
-            );
-            SendMessageW(chk_autostart, BM_SETCHECK, if cfg.auto_start { 1 } else { 0 }, 0);
+            let ui = Ui {
+                lbl_title, lbl_sub, btn_open_web, nav, lbl_footer, btn_tray,
+                btn_check_update, btn_do_update,
+                lbl_state, btn_service, lbl_web_k, lbl_web_v, lbl_rdp_k, lbl_rdp_v, btn_enable_rdp,
+                lbl_net_k, lbl_net_v, lbl_sess_k, lbl_sess_v,
+                lbl_conn_title, lbl_conn_hint, lbl_lan_k, edt_lan, btn_copy_lan,
+                lbl_ts_k, edt_ts, btn_copy_ts, lbl_pub_k, edt_pub, btn_copy_pub,
+                lbl_rdpaddr_k, edt_rdpaddr, btn_export_rdp, lbl_login,
+                lbl_gen_title, lbl_device_k, edt_device, chk_autostart, chk_antisleep, chk_service_launch,
+                lbl_acc_title, lbl_mode_k, cmb_mode, lbl_mode_hint,
+                lbl_token_k, edt_token, btn_tunnel_start, btn_tunnel_stop, lbl_token_help,
+                lbl_domain_k, edt_domain, lbl_rdphost_k, edt_rdphost, btn_save,
+                lbl_add_title, lbl_add_hint, lbl_nu_k, edt_nu, lbl_np_k, edt_np, btn_add_user,
+                lbl_pw_title, lbl_pw_hint, lbl_pw1_k, edt_pw1, lbl_pw2_k, edt_pw2, btn_change_pw,
+                lbl_users_note,
+            };
 
-            let chk_antisleep = create_ctrl(
-                0,
-                "BUTTON",
-                "Anti-Sleep (Jaga PC tetap menyala)",
-                BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
-                hwnd,
-                0,
-                f_reg,
-            );
-            SendMessageW(chk_antisleep, BM_SETCHECK, if cfg.prevent_sleep { 1 } else { 0 }, 0);
-
-            let btn_save = create_ctrl(0, "BUTTON", "Simpan Konfigurasi", BS_PUSHBUTTON as u32 | WS_TABSTOP, hwnd, ID_BTN_SAVE, f_semi);
-            let btn_start_tunnel = create_ctrl(0, "BUTTON", "Start Cloudflare Tunnel", BS_PUSHBUTTON as u32 | WS_TABSTOP, hwnd, ID_BTN_START_TUNNEL, f_semi);
-            let btn_stop_tunnel = create_ctrl(0, "BUTTON", "Stop Tunnel", BS_PUSHBUTTON as u32 | WS_TABSTOP, hwnd, ID_BTN_STOP_TUNNEL, f_reg);
-            let btn_enable_rdp = create_ctrl(0, "BUTTON", "Aktifkan Windows RDP", BS_PUSHBUTTON as u32 | WS_TABSTOP, hwnd, ID_BTN_ENABLE_RDP, f_reg);
-
-            let grp_users = create_ctrl(
-                0,
-                "BUTTON",
-                " Tambah User Remote Cepat (Agar Terlacak Siapa Saja yang Pakai) ",
-                BS_GROUPBOX as u32,
-                hwnd,
-                0,
-                f_semi,
-            );
-            let lbl_new_user = create_ctrl(0, "STATIC", "Username:", 0, hwnd, 0, f_reg);
-            let edt_new_user = create_ctrl(WS_EX_CLIENTEDGE, "EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32, hwnd, 0, f_reg);
-            let lbl_new_pass = create_ctrl(0, "STATIC", "Password:", 0, hwnd, 0, f_reg);
-            let edt_new_pass = create_ctrl(WS_EX_CLIENTEDGE, "EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32 | ES_PASSWORD as u32, hwnd, 0, f_reg);
-            let btn_add_user = create_ctrl(0, "BUTTON", "+ Tambah User", BS_PUSHBUTTON as u32 | WS_TABSTOP, hwnd, ID_BTN_ADD_USER, f_semi);
-
-            let btn_export_rdp = create_ctrl(0, "BUTTON", "Simpan File .rdp", BS_PUSHBUTTON as u32 | WS_TABSTOP, hwnd, ID_BTN_EXPORT_RDP, f_reg);
-            let btn_minimize_tray = create_ctrl(0, "BUTTON", "Sembunyikan ke System Tray (Tetap Aktif)", BS_PUSHBUTTON as u32 | WS_TABSTOP, hwnd, ID_BTN_MINIMIZE_TRAY, f_reg);
-            let lbl_tips = create_ctrl(
-                0,
-                "STATIC",
-                "Tips: Klik 'Buka Web Dashboard' untuk QR Code, Audit Log lengkap, Kick sesi aktif, dan Web Remote dari browser.",
-                0,
-                hwnd,
-                0,
-                f_reg,
-            );
-
+            RDP_OK.store(diag.rdp_port_open, Ordering::Relaxed);
             let _ = CTX.set(AppContext {
                 state,
                 rt,
                 cached_diag: Mutex::new(diag),
-                bg_brush: bg_brush as isize,
-                lbl_title: lbl_title as isize,
-                lbl_sub: lbl_sub as isize,
-                btn_open_web: btn_open_web as isize,
-                grp_access: grp_access as isize,
-                lbl_status: lbl_status as isize,
-                edt_preview: edt_preview as isize,
-                lbl_sessions: lbl_sessions as isize,
-                btn_refresh_net: btn_refresh_net as isize,
-                grp_setup: grp_setup as isize,
-                lbl_device: lbl_device as isize,
-                edt_device: edt_device as isize,
-                lbl_mode: lbl_mode as isize,
-                cmb_mode: cmb_mode as isize,
-                lbl_domain: lbl_domain as isize,
-                edt_domain: edt_domain as isize,
-                lbl_rdp_host: lbl_rdp_host as isize,
-                edt_rdp_host: edt_rdp_host as isize,
-                lbl_cf_token: lbl_cf_token as isize,
-                edt_cf_token: edt_cf_token as isize,
-                chk_autostart: chk_autostart as isize,
-                chk_antisleep: chk_antisleep as isize,
-                btn_save: btn_save as isize,
-                btn_start_tunnel: btn_start_tunnel as isize,
-                btn_stop_tunnel: btn_stop_tunnel as isize,
-                btn_enable_rdp: btn_enable_rdp as isize,
-                grp_users: grp_users as isize,
-                lbl_new_user: lbl_new_user as isize,
-                edt_new_user: edt_new_user as isize,
-                lbl_new_pass: lbl_new_pass as isize,
-                edt_new_pass: edt_new_pass as isize,
-                btn_add_user: btn_add_user as isize,
-                btn_export_rdp: btn_export_rdp as isize,
-                btn_minimize_tray: btn_minimize_tray as isize,
-                lbl_tips: lbl_tips as isize,
+                ui,
+                reg: b.reg,
+                cards: Mutex::new(Vec::new()),
+                value_colors: Mutex::new(Vec::new()),
+                br_bg: br_bg as isize,
+                br_card: br_card as isize,
+                br_field: br_field as isize,
+                font_btn: f_btn as isize,
+                icon_small: icon_small as isize,
             });
 
             add_tray_icon(hwnd);
+            update_footer();
+            if cfg.start_service_on_launch {
+                if let Err(e) = start_service(hwnd) {
+                    msg_box_icon(hwnd, "Remote Gagal Dimulai", &e, MB_ICONERROR);
+                }
+            }
+            refresh_status(hwnd, true);
+            on_service_changed(hwnd);
+            apply_visibility();
             layout_controls(hwnd);
-            refresh_status(false);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
             SetTimer(hwnd, TIMER_REFRESH, 4000, None);
+            // Cek update 5 detik setelah dibuka, lalu tiap 6 jam
+            SetTimer(hwnd, TIMER_UPDATE_FIRST, 5000, None);
+            SetTimer(hwnd, TIMER_UPDATE, UPDATE_INTERVAL_MS, None);
+            if just_updated {
+                tray_balloon(
+                    hwnd,
+                    &format!("{APP_NAME} berhasil diperbarui"),
+                    &format!("Sekarang memakai versi v{CURRENT_VERSION}."),
+                );
+            }
 
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                // IsDialogMessage = pindah antar kolom pakai tombol Tab
+                if IsDialogMessageW(hwnd, &msg) != 0 {
+                    continue;
+                }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -986,81 +2232,99 @@ mod win_gui {
     }
 }
 
+/// Log ke file `<data>\logs\desktop-remote.log` (aplikasi GUI tidak punya console).
+/// File diganti baru jika sudah > 5 MB.
+fn init_logging() {
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info,tower_http=warn,hyper=warn"));
+    let dir = desktop_remote_core::config::AppConfig::data_dir().join("logs");
+    let path = dir.join("desktop-remote.log");
+    let file = std::fs::create_dir_all(&dir).ok().and_then(|_| {
+        let too_big = std::fs::metadata(&path).map(|m| m.len() > 5_000_000).unwrap_or(false);
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(!too_big)
+            .write(true)
+            .truncate(too_big)
+            .open(&path)
+            .ok()
+    });
+    match file {
+        Some(f) => tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(f))
+            .init(),
+        None => tracing_subscriber::fmt().with_env_filter(filter).init(),
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "windows")]
+    let just_updated = std::env::args().any(|a| a == "--updated");
+
     #[cfg(target_os = "windows")]
     {
         // Jika terjadi panic, tampilkan dialog error agar tidak keluar diam-diam
         std::panic::set_hook(Box::new(|info| {
-            win_gui::show_error_box("Lufria Remote Host — Error", &format!("{info}"));
+            win_gui::show_error_box(&format!("{APP_NAME} — Error"), &format!("{info}"));
         }));
 
-        // Jika instance lama sudah jalan (tersembunyi di System Tray), langsung tampilkan ke depan!
-        if win_gui::focus_existing_instance() {
+        if just_updated {
+            // Dibuka ulang oleh versi lama setelah update: tunggu versi lama tertutup
+            win_gui::wait_for_previous_instance_exit();
+        } else if win_gui::focus_existing_instance() {
+            // Aplikasi sudah berjalan (tersembunyi di System Tray) -> tampilkan ke depan
             return;
         }
+        update::cleanup_old_exe();
     }
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
+    init_logging();
 
     let state = match CoreState::init() {
         Ok(s) => s,
         Err(e) => {
             #[cfg(target_os = "windows")]
             win_gui::show_error_box(
-                "Lufria Remote Host — Gagal Inisialisasi",
-                &format!("Gagal membuka config/database:\n{e:#}"),
+                &format!("{APP_NAME} — Gagal Memulai"),
+                &format!("Gagal membuka pengaturan/database:\n{e:#}"),
             );
+            #[cfg(not(target_os = "windows"))]
+            eprintln!("Gagal memulai: {e:#}");
             return;
         }
     };
-
-    let cfg = state.get_config();
-    let bind_addr = cfg.bind_addr.clone();
 
     let rt = match tokio::runtime::Runtime::new() {
         Ok(r) => r,
         Err(e) => {
             #[cfg(target_os = "windows")]
-            win_gui::show_error_box("Lufria Remote Host — Runtime Error", &format!("{e}"));
+            win_gui::show_error_box(&format!("{APP_NAME} — Error"), &format!("{e}"));
+            #[cfg(not(target_os = "windows"))]
+            eprintln!("Runtime error: {e}");
             return;
         }
     };
-    let rt_handle = rt.handle().clone();
 
-    let server_state = Arc::clone(&state);
-    rt.spawn(async move {
-        let cfg_now = server_state.get_config();
-        if !cfg_now.cloudflare_token.trim().is_empty() {
-            let _ = server_state
-                .tunnel
-                .start_cloudflare(&cfg_now.cloudflare_token)
-                .await;
-        }
-        if let Err(e) = lufria_server::serve(server_state, &bind_addr).await {
-            #[cfg(target_os = "windows")]
-            win_gui::show_error_box(
-                "Lufria Remote Host — Server Error",
-                &format!("Port {bind_addr} gagal dibuka (mungkin versi lama masih berjalan di System Tray):\n{e}"),
-            );
-            #[cfg(not(target_os = "windows"))]
-            eprintln!("Axum server error: {e}");
-        }
-    });
-
+    // Di Windows, server remote dinyalakan/dimatikan lewat tombol "Mulai/Hentikan Remote"
     #[cfg(target_os = "windows")]
     {
-        win_gui::run_native_window(state, rt_handle);
+        win_gui::run_native_window(state, rt.handle().clone(), just_updated);
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = rt_handle;
-        rt.block_on(async {
-            let _ = tokio::signal::ctrl_c().await;
+        let bind_addr = state.get_config().bind_addr.clone();
+        rt.block_on(async move {
+            tokio::select! {
+                res = desktop_remote_server::serve(state, &bind_addr) => {
+                    if let Err(e) = res {
+                        eprintln!("Server error: {e}");
+                    }
+                }
+                _ = tokio::signal::ctrl_c() => {}
+            }
         });
     }
 }

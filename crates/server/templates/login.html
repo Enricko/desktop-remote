@@ -3,48 +3,67 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Login — {{ device_name }}</title>
+  <meta name="theme-color" content="#0b1120" />
+  <title>Masuk — {{ device_name }}</title>
   <style>
-    :root { --bg:#0b1120; --card:#111827; --border:#1f2937; --text:#f8fafc; --muted:#94a3b8; --accent:#38bdf8; --danger:#f87171; }
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-    body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:radial-gradient(circle at top, #172554 0%, var(--bg) 55%); color:var(--text); padding:20px; }
-    .card { width:100%; max-width:410px; background:var(--card); border:1px solid var(--border); border-radius:16px; padding:28px; box-shadow:0 20px 50px rgba(0,0,0,.45); }
-    .badge { display:inline-flex; align-items:center; gap:6px; font-size:12px; padding:4px 10px; border-radius:999px; background:#0f172a; border:1px solid #1e293b; color:var(--accent); margin-bottom:14px; }
-    h1 { margin:0 0 6px; font-size:22px; }
-    p.sub { margin:0 0 22px; font-size:14px; color:var(--muted); }
-    label { display:block; font-size:13px; color:#cbd5e1; margin-bottom:6px; }
-    input { width:100%; padding:11px 13px; border-radius:10px; border:1px solid #334155; background:#0f172a; color:var(--text); font-size:14px; margin-bottom:16px; outline:none; }
-    input:focus { border-color:var(--accent); }
-    button { width:100%; padding:12px; border:none; border-radius:10px; background:linear-gradient(135deg,#0284c7,#2563eb); color:#fff; font-weight:600; font-size:15px; cursor:pointer; }
-    button:hover { filter:brightness(1.08); }
+    :root { --bg:#0b1120; --card:#111827; --border:#1f2937; --text:#f1f5f9; --muted:#94a3b8; --accent:#3b82f6; --danger:#f87171; }
+    * { box-sizing:border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    body { margin:0; min-height:100vh; min-height:100dvh; display:flex; align-items:center; justify-content:center; background:var(--bg); color:var(--text); padding:16px; }
+    .card { width:100%; max-width:380px; background:var(--card); border:1px solid var(--border); border-radius:18px; padding:32px 28px 26px; box-shadow:0 24px 60px rgba(0,0,0,.45); }
+    .icon { width:52px; height:52px; border-radius:14px; background:#1e3a8a; display:flex; align-items:center; justify-content:center; margin:0 auto 16px; }
+    h1 { margin:0; font-size:21px; text-align:center; }
+    p.sub { margin:6px 0 24px; font-size:14px; color:var(--muted); text-align:center; }
+    label { display:block; font-size:13px; font-weight:600; color:#cbd5e1; margin-bottom:6px; }
+    .field { position:relative; margin-bottom:16px; }
+    input { width:100%; padding:12px 14px; border-radius:10px; border:1px solid #334155; background:#0f172a; color:var(--text); font-size:15px; outline:none; transition:border-color .15s; }
+    input:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(59,130,246,.2); }
+    .toggle-pw { position:absolute; right:8px; top:50%; transform:translateY(-50%); background:none; border:none; color:var(--muted); font-size:12px; font-weight:600; cursor:pointer; padding:6px; }
+    button[type=submit] { width:100%; padding:13px; border:none; border-radius:10px; background:var(--accent); color:#fff; font-weight:700; font-size:15px; cursor:pointer; margin-top:4px; }
+    button[type=submit]:hover { background:#2563eb; }
+    button[type=submit]:disabled { opacity:.7; cursor:wait; }
     .error { background:rgba(248,113,113,.12); border:1px solid rgba(248,113,113,.4); color:#fecaca; padding:10px 12px; border-radius:10px; font-size:13px; margin-bottom:16px; }
-    .hint { margin-top:18px; font-size:12px; color:var(--muted); text-align:center; line-height:1.5; }
+    .hint { margin-top:18px; padding:10px 12px; border-radius:10px; background:#0f172a; border:1px solid var(--border); font-size:12px; color:var(--muted); line-height:1.55; text-align:center; }
+    code { background:#1e293b; color:#e2e8f0; padding:1px 6px; border-radius:5px; }
+    .addr { margin-top:16px; text-align:center; font-size:12px; color:#64748b; }
   </style>
 </head>
 <body>
   <div class="card">
-    <div class="badge">● {{ public_domain }}</div>
+    <div class="icon" aria-hidden="true">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+    </div>
     <h1>{{ device_name }}</h1>
-    <p class="sub">Masuk untuk mengakses Desktop Remote &amp; Panel Host. Semua sesi dicatat otomatis.</p>
+    <p class="sub">Masuk untuk mengontrol komputer ini dari jauh</p>
 
     {% if !error.is_empty() %}
     <div class="error">{{ error }}</div>
     {% endif %}
 
-    <form method="post" action="/login">
+    <form method="post" action="/login" onsubmit="this.querySelector('button[type=submit]').disabled = true;">
       <label for="username">Username</label>
-      <input id="username" name="username" type="text" autocomplete="username" placeholder="admin" required autofocus />
+      <div class="field">
+        <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" required autofocus />
+      </div>
 
       <label for="password">Password</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" placeholder="••••••••" required />
+      <div class="field">
+        <input id="password" name="password" type="password" autocomplete="current-password" required style="padding-right:64px;" />
+        <button type="button" class="toggle-pw" onclick="const i=document.getElementById('password'); const show=i.type==='password'; i.type=show?'text':'password'; this.textContent=show?'Sembunyi':'Lihat';">Lihat</button>
+      </div>
 
-      <button type="submit">Masuk ke Host</button>
+      <button type="submit">Masuk</button>
     </form>
 
+    {% if default_password %}
     <div class="hint">
-      Default awal: <code>admin</code> / <code>admin123</code><br/>
-      Segera ganti password setelah login pertama.
+      Login pertama: <code>admin</code> / <code>admin123</code><br/>
+      Ganti password setelah masuk (menu ☰ → Pengaturan).
     </div>
+    {% endif %}
+
+    {% if !public_domain.is_empty() %}
+    <div class="addr">{{ public_domain }}</div>
+    {% endif %}
   </div>
 </body>
 </html>

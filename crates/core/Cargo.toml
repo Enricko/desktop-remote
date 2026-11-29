@@ -1,5 +1,5 @@
 [package]
-name = "lufria-core"
+name = "desktop-remote-core"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -21,7 +21,15 @@ tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [target.'cfg(windows)'.dependencies]
-jpeg-encoder = "0.6"
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+] }
+jpeg-encoder = { version = "0.6", features = ["simd"] }
 rayon = "1.10"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",

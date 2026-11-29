@@ -15,7 +15,7 @@ pub enum NetworkMode {
 
 impl Default for NetworkMode {
     fn default() -> Self {
-        Self::CloudflareTunnel
+        Self::PrivateVpn
     }
 }
 
@@ -27,7 +27,7 @@ pub struct AppConfig {
     pub bind_addr: String,
     /// Mode jaringan untuk akses eksternal
     pub network_mode: NetworkMode,
-    /// Domain publik untuk Web Portal (default: window.lufria.tech)
+    /// Domain publik untuk Web Portal (kosong = belum diatur)
     pub public_domain: String,
     /// IP Public / IP Tailscale / IP LAN untuk akses RDP native
     pub rdp_host_hint: String,
@@ -41,31 +41,48 @@ pub struct AppConfig {
     pub prevent_sleep: bool,
     /// Paksa HTTPS di URL pratinjau
     pub use_https: bool,
+    /// Langsung aktifkan layanan remote saat aplikasi dibuka
+    #[serde(default = "default_true")]
+    pub start_service_on_launch: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Nama default perangkat = nama komputer Windows (COMPUTERNAME), fallback "Desktop Remote"
+fn default_device_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Desktop Remote".to_string())
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            device_name: "Lufria Windows Host".to_string(),
+            device_name: default_device_name(),
             bind_addr: "0.0.0.0:8787".to_string(),
-            network_mode: NetworkMode::CloudflareTunnel,
-            public_domain: "window.lufria.tech".to_string(),
-            rdp_host_hint: "100.64.0.10".to_string(),
+            network_mode: NetworkMode::PrivateVpn,
+            public_domain: String::new(),
+            rdp_host_hint: String::new(),
             rdp_port: 3389,
             cloudflare_token: String::new(),
-            auto_start: true,
+            auto_start: false,
             prevent_sleep: true,
             use_https: true,
+            start_service_on_launch: true,
         }
     }
 }
 
 impl AppConfig {
     pub fn data_dir() -> PathBuf {
-        if let Ok(custom) = std::env::var("LUFRIA_DATA_DIR") {
+        if let Ok(custom) = std::env::var("DESKTOP_REMOTE_DATA_DIR") {
             return PathBuf::from(custom);
         }
-        if let Some(proj) = directories::ProjectDirs::from("tech", "lufria", "desktop-remote") {
+        if let Some(proj) = directories::ProjectDirs::from("", "", "DesktopRemote") {
             return proj.data_local_dir().to_path_buf();
         }
         PathBuf::from("./data")

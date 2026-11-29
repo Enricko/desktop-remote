@@ -222,8 +222,8 @@ pub fn enable_windows_rdp() -> Result<String> {
             Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name 'fDenyTSConnections' -Value 0;
             Enable-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue;
             netsh advfirewall firewall set rule group="remote desktop" new enable=Yes;
-            netsh advfirewall firewall delete rule name="Lufria Remote Host Web" 2>$null;
-            netsh advfirewall firewall add rule name="Lufria Remote Host Web" dir=in action=allow protocol=TCP localport=8787;
+            netsh advfirewall firewall delete rule name="Desktop Remote Web" 2>$null;
+            netsh advfirewall firewall add rule name="Desktop Remote Web" dir=in action=allow protocol=TCP localport=8787;
             Start-Service TermService -ErrorAction SilentlyContinue;
         "#;
         let out = std::process::Command::new("powershell")
@@ -275,10 +275,10 @@ pub fn apply_windows_autostart(enable: bool) -> Result<String> {
         let exe_str = exe.to_string_lossy();
         let script = if enable {
             format!(
-                "Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'LufriaDesktopRemote' -Value '\"{exe_str}\"'"
+                "Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'DesktopRemote' -Value '\"{exe_str}\"'"
             )
         } else {
-            "Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'LufriaDesktopRemote' -ErrorAction SilentlyContinue".to_string()
+            "Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'DesktopRemote' -ErrorAction SilentlyContinue".to_string()
         };
         let out = std::process::Command::new("powershell")
             .creation_flags(CREATE_NO_WINDOW)

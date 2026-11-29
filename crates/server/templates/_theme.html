@@ -1,0 +1,79 @@
+<style>
+  /* Token warna bersama — terang (default) */
+  :root {
+    color-scheme: light;
+    --bg:#f3f4f6; --panel:#ffffff; --panel2:#f8fafc; --border:#e2e8f0; --line:#cbd5e1;
+    --btn:#f1f5f9; --hover:#e2e8f0; --hover2:#f1f5f9;
+    --text:#0f172a; --soft:#334155; --muted:#64748b;
+    --accent:#2563eb; --accent-h:#1d4ed8; --ok:#16a34a; --warn:#d97706; --danger:#dc2626;
+    --ok-bg:rgba(22,163,74,.12); --ok-fg:#15803d;
+    --danger-bg:rgba(220,38,38,.08); --danger-fg:#b91c1c; --danger-line:rgba(220,38,38,.35);
+    --info-bg:rgba(37,99,235,.08); --info-fg:#1e40af; --info-line:rgba(37,99,235,.3);
+    --admin-bg:rgba(37,99,235,.1); --admin-fg:#1d4ed8;
+    --warn-bg:#fef3c7; --warn-fg:#92400e; --warn-line:#f59e0b; --warn-link:#78350f;
+    --shadow:rgba(15,23,42,.14); --header:rgba(243,244,246,.92); --bar:rgba(255,255,255,.96);
+    --icon-bg:#dbeafe; --icon-fg:#2563eb; --dot-off:#94a3b8;
+  }
+  /* Gelap: ikut sistem, kecuali pengguna memilih terang */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg:#0b1120; --panel:#111827; --panel2:#0f172a; --border:#1f2937; --line:#334155;
+      --btn:#1e293b; --hover:#334155; --hover2:#1f2937;
+      --text:#f1f5f9; --soft:#cbd5e1; --muted:#94a3b8;
+      --accent:#3b82f6; --accent-h:#2563eb; --ok:#22c55e; --warn:#f59e0b; --danger:#ef4444;
+      --ok-bg:rgba(34,197,94,.16); --ok-fg:#86efac;
+      --danger-bg:rgba(239,68,68,.14); --danger-fg:#fca5a5; --danger-line:rgba(239,68,68,.4);
+      --info-bg:rgba(59,130,246,.12); --info-fg:#bfdbfe; --info-line:rgba(59,130,246,.4);
+      --admin-bg:rgba(59,130,246,.16); --admin-fg:#93c5fd;
+      --warn-bg:#422006; --warn-fg:#fde68a; --warn-line:#a16207; --warn-link:#ffffff;
+      --shadow:rgba(0,0,0,.5); --header:rgba(11,17,32,.92); --bar:rgba(17,24,39,.95);
+      --icon-bg:#1e3a8a; --icon-fg:#93c5fd; --dot-off:#64748b;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg:#0b1120; --panel:#111827; --panel2:#0f172a; --border:#1f2937; --line:#334155;
+    --btn:#1e293b; --hover:#334155; --hover2:#1f2937;
+    --text:#f1f5f9; --soft:#cbd5e1; --muted:#94a3b8;
+    --accent:#3b82f6; --accent-h:#2563eb; --ok:#22c55e; --warn:#f59e0b; --danger:#ef4444;
+    --ok-bg:rgba(34,197,94,.16); --ok-fg:#86efac;
+    --danger-bg:rgba(239,68,68,.14); --danger-fg:#fca5a5; --danger-line:rgba(239,68,68,.4);
+    --info-bg:rgba(59,130,246,.12); --info-fg:#bfdbfe; --info-line:rgba(59,130,246,.4);
+    --admin-bg:rgba(59,130,246,.16); --admin-fg:#93c5fd;
+    --warn-bg:#422006; --warn-fg:#fde68a; --warn-line:#a16207; --warn-link:#ffffff;
+    --shadow:rgba(0,0,0,.5); --header:rgba(11,17,32,.92); --bar:rgba(17,24,39,.95);
+    --icon-bg:#1e3a8a; --icon-fg:#93c5fd; --dot-off:#64748b;
+  }
+</style>
+<script>
+  // Tema: "light" / "dark" disimpan di browser ini; jika belum dipilih ikut sistem
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem('dr_theme'); } catch (e) {}
+    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  })();
+  function drIsDark() {
+    var t = document.documentElement.getAttribute('data-theme');
+    if (t) return t === 'dark';
+    return window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+  function drThemeLabel() {
+    document.querySelectorAll('[data-theme-label]').forEach(function (el) {
+      var d = drIsDark(), kind = el.getAttribute('data-theme-label');
+      var icon = d ? '☀' : '☾', text = d ? 'Mode terang' : 'Mode gelap';
+      el.textContent = kind === 'icon' ? icon : kind === 'text' ? text : icon + ' ' + text;
+    });
+  }
+  function drToggleTheme() {
+    var next = drIsDark() ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('dr_theme', next); } catch (e) {}
+    drThemeLabel();
+  }
+  document.addEventListener('DOMContentLoaded', drThemeLabel);
+  if (window.matchMedia) {
+    var mq = matchMedia('(prefers-color-scheme: dark)');
+    if (mq.addEventListener) mq.addEventListener('change', drThemeLabel);
+  }
+</script>

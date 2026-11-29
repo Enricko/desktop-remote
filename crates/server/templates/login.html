@@ -3,34 +3,36 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0b1120" />
   <title>Masuk — {{ device_name }}</title>
+  {% include "_theme.html" %}
   <style>
-    :root { --bg:#0b1120; --card:#111827; --border:#1f2937; --text:#f1f5f9; --muted:#94a3b8; --accent:#3b82f6; --danger:#f87171; }
     * { box-sizing:border-box; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
     body { margin:0; min-height:100vh; min-height:100dvh; display:flex; align-items:center; justify-content:center; background:var(--bg); color:var(--text); padding:16px; }
-    .card { width:100%; max-width:380px; background:var(--card); border:1px solid var(--border); border-radius:18px; padding:32px 28px 26px; box-shadow:0 24px 60px rgba(0,0,0,.45); }
-    .icon { width:52px; height:52px; border-radius:14px; background:#1e3a8a; display:flex; align-items:center; justify-content:center; margin:0 auto 16px; }
+    .card { width:100%; max-width:380px; background:var(--panel); border:1px solid var(--border); border-radius:18px; padding:32px 28px 26px; box-shadow:0 24px 60px var(--shadow); }
+    .icon { width:52px; height:52px; border-radius:14px; background:var(--icon-bg); color:var(--icon-fg); display:flex; align-items:center; justify-content:center; margin:0 auto 16px; }
     h1 { margin:0; font-size:21px; text-align:center; }
     p.sub { margin:6px 0 24px; font-size:14px; color:var(--muted); text-align:center; }
-    label { display:block; font-size:13px; font-weight:600; color:#cbd5e1; margin-bottom:6px; }
+    label { display:block; font-size:13px; font-weight:600; color:var(--soft); margin-bottom:6px; }
     .field { position:relative; margin-bottom:16px; }
-    input { width:100%; padding:12px 14px; border-radius:10px; border:1px solid #334155; background:#0f172a; color:var(--text); font-size:15px; outline:none; transition:border-color .15s; }
-    input:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(59,130,246,.2); }
+    input { width:100%; padding:12px 14px; border-radius:10px; border:1px solid var(--line); background:var(--panel2); color:var(--text); font-size:15px; outline:none; transition:border-color .15s; }
+    input:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--info-bg); }
     .toggle-pw { position:absolute; right:8px; top:50%; transform:translateY(-50%); background:none; border:none; color:var(--muted); font-size:12px; font-weight:600; cursor:pointer; padding:6px; }
     button[type=submit] { width:100%; padding:13px; border:none; border-radius:10px; background:var(--accent); color:#fff; font-weight:700; font-size:15px; cursor:pointer; margin-top:4px; }
-    button[type=submit]:hover { background:#2563eb; }
+    button[type=submit]:hover { background:var(--accent-h); }
     button[type=submit]:disabled { opacity:.7; cursor:wait; }
-    .error { background:rgba(248,113,113,.12); border:1px solid rgba(248,113,113,.4); color:#fecaca; padding:10px 12px; border-radius:10px; font-size:13px; margin-bottom:16px; }
-    .hint { margin-top:18px; padding:10px 12px; border-radius:10px; background:#0f172a; border:1px solid var(--border); font-size:12px; color:var(--muted); line-height:1.55; text-align:center; }
-    code { background:#1e293b; color:#e2e8f0; padding:1px 6px; border-radius:5px; }
-    .addr { margin-top:16px; text-align:center; font-size:12px; color:#64748b; }
+    .error { background:var(--danger-bg); border:1px solid var(--danger-line); color:var(--danger-fg); padding:10px 12px; border-radius:10px; font-size:13px; margin-bottom:16px; }
+    .hint { margin-top:18px; padding:10px 12px; border-radius:10px; background:var(--panel2); border:1px solid var(--border); font-size:12px; color:var(--muted); line-height:1.55; text-align:center; }
+    code { background:var(--btn); color:var(--text); padding:1px 6px; border-radius:5px; }
+    .addr { margin-top:16px; text-align:center; font-size:12px; color:var(--muted); }
+    .theme-btn { position:fixed; top:14px; right:14px; padding:7px 12px; border-radius:999px; border:1px solid var(--line); background:var(--panel); color:var(--soft); font-size:12px; font-weight:600; cursor:pointer; }
+    .theme-btn:hover { background:var(--hover2); }
   </style>
 </head>
 <body>
+  <button class="theme-btn" type="button" onclick="drToggleTheme()" data-theme-label>☾ Mode gelap</button>
   <div class="card">
     <div class="icon" aria-hidden="true">
-      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
     </div>
     <h1>{{ device_name }}</h1>
     <p class="sub">Masuk untuk mengontrol komputer ini dari jauh</p>

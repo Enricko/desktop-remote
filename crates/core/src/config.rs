@@ -44,6 +44,13 @@ pub struct AppConfig {
     /// Langsung aktifkan layanan remote saat aplikasi dibuka
     #[serde(default = "default_true")]
     pub start_service_on_launch: bool,
+    /// Tema aplikasi desktop: "system" (ikut Windows), "light", atau "dark"
+    #[serde(default = "default_theme")]
+    pub theme: String,
+}
+
+fn default_theme() -> String {
+    "system".to_string()
 }
 
 fn default_true() -> bool {
@@ -73,6 +80,7 @@ impl Default for AppConfig {
             prevent_sleep: true,
             use_https: true,
             start_service_on_launch: true,
+            theme: default_theme(),
         }
     }
 }

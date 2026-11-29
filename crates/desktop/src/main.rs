@@ -17,10 +17,10 @@ mod win_gui {
         platform::{self, HostDiagnostics},
         preview, CoreState,
     };
-    use std::ffi::OsStr;
+    use std::ffi::{c_void, OsStr};
     use std::os::windows::ffi::OsStrExt;
     use std::ptr::{null, null_mut};
-    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, OnceLock};
     use std::time::Duration;
     use tokio::runtime::Handle;
@@ -31,12 +31,15 @@ mod win_gui {
         SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, DEFAULT_CHARSET,
         DEFAULT_GUI_FONT, DEFAULT_PITCH, DT_CENTER, DT_SINGLELINE, DT_VCENTER, FW_BOLD, FW_NORMAL,
         FW_SEMIBOLD, HBRUSH, HDC, LOGPIXELSX, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID,
-        RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, TRANSPARENT,
+        RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, SetBkColor, TRANSPARENT,
     };
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
     };
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    use windows_sys::Win32::UI::Controls::SetWindowTheme;
     use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
     use windows_sys::Win32::UI::Controls::{
         DRAWITEMSTRUCT, EM_SETCUEBANNER, ODS_DISABLED, ODS_SELECTED,
@@ -58,7 +61,8 @@ mod win_gui {
         LR_DEFAULTCOLOR, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK,
         MB_YESNO, MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG, SM_CXSMICON, SM_CYFULLSCREEN,
         SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP,
-        WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM,
+        WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_SETTINGCHANGE,
+        GetClassNameW, GetWindowLongW, SetClassLongPtrW, GCLP_HBRBACKGROUND, GWL_STYLE, WM_DESTROY, WM_DRAWITEM,
         WM_GETMINMAXINFO, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_PAINT, WM_RBUTTONUP, WM_SETFONT,
         WM_SIZE, WM_TIMER, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
         WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VSCROLL,
@@ -112,6 +116,7 @@ mod win_gui {
     const ID_BTN_TUNNEL_START: usize = 1031;
     const ID_BTN_TUNNEL_STOP: usize = 1032;
     const ID_BTN_SAVE: usize = 1033;
+    const ID_BTN_THEME: usize = 1015;
     const ID_BTN_ADD_USER: usize = 1040;
     const ID_BTN_CHANGE_PW: usize = 1041;
 
@@ -128,22 +133,93 @@ mod win_gui {
         (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
     }
 
-    // Palet warna
-    const CLR_BG: u32 = rgb(243, 244, 246);
-    const CLR_CARD: u32 = rgb(255, 255, 255);
-    const CLR_BORDER: u32 = rgb(226, 232, 240);
-    const CLR_FIELD: u32 = rgb(248, 250, 252);
-    const CLR_TEXT: u32 = rgb(17, 24, 39);
-    const CLR_MUTED: u32 = rgb(100, 116, 139);
-    const CLR_ACCENT: u32 = rgb(37, 99, 235);
-    const CLR_ACCENT_DARK: u32 = rgb(29, 78, 216);
-    const CLR_NAV_PRESSED: u32 = rgb(229, 231, 235);
-    const CLR_DISABLED: u32 = rgb(203, 213, 225);
-    const CLR_GREEN: u32 = rgb(22, 163, 74);
-    const CLR_AMBER: u32 = rgb(217, 119, 6);
-    const CLR_RED: u32 = rgb(220, 38, 38);
-    const CLR_RED_DARK: u32 = rgb(185, 28, 28);
-    const CLR_GREEN_DARK: u32 = rgb(21, 128, 61);
+    // Palet warna (terang & gelap)
+    struct Palette {
+        bg: u32,
+        card: u32,
+        border: u32,
+        field: u32,
+        text: u32,
+        muted: u32,
+        accent: u32,
+        accent_dark: u32,
+        nav_pressed: u32,
+        disabled: u32,
+        green: u32,
+        green_dark: u32,
+        amber: u32,
+        red: u32,
+        red_dark: u32,
+    }
+
+    const LIGHT: Palette = Palette {
+        bg: rgb(243, 244, 246),
+        card: rgb(255, 255, 255),
+        border: rgb(226, 232, 240),
+        field: rgb(248, 250, 252),
+        text: rgb(17, 24, 39),
+        muted: rgb(100, 116, 139),
+        accent: rgb(37, 99, 235),
+        accent_dark: rgb(29, 78, 216),
+        nav_pressed: rgb(229, 231, 235),
+        disabled: rgb(203, 213, 225),
+        green: rgb(22, 163, 74),
+        green_dark: rgb(21, 128, 61),
+        amber: rgb(217, 119, 6),
+        red: rgb(220, 38, 38),
+        red_dark: rgb(185, 28, 28),
+    };
+
+    const DARK: Palette = Palette {
+        bg: rgb(15, 23, 42),
+        card: rgb(30, 41, 59),
+        border: rgb(51, 65, 85),
+        field: rgb(15, 23, 42),
+        text: rgb(241, 245, 249),
+        muted: rgb(148, 163, 184),
+        accent: rgb(59, 130, 246),
+        accent_dark: rgb(37, 99, 235),
+        nav_pressed: rgb(51, 65, 85),
+        disabled: rgb(71, 85, 105),
+        green: rgb(22, 163, 74),
+        green_dark: rgb(21, 128, 61),
+        amber: rgb(245, 158, 11),
+        red: rgb(220, 38, 38),
+        red_dark: rgb(185, 28, 28),
+    };
+
+    static DARK_ON: AtomicBool = AtomicBool::new(false);
+    static BR_BG: AtomicIsize = AtomicIsize::new(0);
+    static BR_CARD: AtomicIsize = AtomicIsize::new(0);
+    static BR_FIELD: AtomicIsize = AtomicIsize::new(0);
+
+    fn pal() -> &'static Palette {
+        if DARK_ON.load(Ordering::Relaxed) { &DARK } else { &LIGHT }
+    }
+
+    fn br_bg() -> isize {
+        BR_BG.load(Ordering::Relaxed)
+    }
+    fn br_card() -> isize {
+        BR_CARD.load(Ordering::Relaxed)
+    }
+    fn br_field() -> isize {
+        BR_FIELD.load(Ordering::Relaxed)
+    }
+
+    /// Buat ulang brush latar sesuai palet aktif
+    fn make_brushes() {
+        let p = pal();
+        for (slot, color) in [(&BR_BG, p.bg), (&BR_CARD, p.card), (&BR_FIELD, p.field)] {
+            let new = unsafe { CreateSolidBrush(color) } as isize;
+            let old = slot.swap(new, Ordering::Relaxed);
+            if old != 0 {
+                unsafe {
+                    DeleteObject(old as _);
+                }
+            }
+        }
+    }
 
     // ───────────────────────── State global UI ─────────────────────────
 
@@ -218,6 +294,7 @@ mod win_gui {
         lbl_title: isize,
         lbl_sub: isize,
         btn_open_web: isize,
+        btn_theme: isize,
         nav: [isize; 3],
         lbl_footer: isize,
         btn_tray: isize,
@@ -300,9 +377,6 @@ mod win_gui {
         /// (kotak, is_field): kartu putih atau kotak kolom alamat
         cards: Mutex<Vec<(RECT, bool)>>,
         value_colors: Mutex<Vec<(isize, u32)>>,
-        br_bg: isize,
-        br_card: isize,
-        br_field: isize,
         font_btn: isize,
         icon_small: isize,
     }
@@ -637,8 +711,11 @@ mod win_gui {
 
         // ── Header ──
         let web_w = 200;
-        mv(u.lbl_title, pad, 14, full_w - web_w - 16, 32);
-        mv(u.lbl_sub, pad, 46, full_w - web_w - 16, 20);
+        let theme_w = 130;
+        let head_w = full_w - web_w - theme_w - 24;
+        mv(u.lbl_title, pad, 14, head_w, 32);
+        mv(u.lbl_sub, pad, 46, head_w, 20);
+        mv(u.btn_theme, pad + full_w - web_w - 8 - theme_w, 20, theme_w, 38);
         mv(u.btn_open_web, pad + full_w - web_w, 20, web_w, 38);
 
         // ── Navigasi tab ──
@@ -836,25 +913,147 @@ mod win_gui {
         layout_controls(hwnd);
     }
 
+    // ───────────────────────── Tema terang / gelap ─────────────────────────
+
+    fn theme_label() -> &'static str {
+        if DARK_ON.load(Ordering::Relaxed) { "☀  Mode Terang" } else { "☾  Mode Gelap" }
+    }
+
+    /// Apakah Windows memakai mode gelap untuk aplikasi
+    fn system_dark() -> bool {
+        let key = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+        let val = wide("AppsUseLightTheme");
+        let mut data: u32 = 1;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let rc = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                val.as_ptr(),
+                RRF_RT_REG_DWORD,
+                null_mut(),
+                &mut data as *mut u32 as *mut c_void,
+                &mut size,
+            )
+        };
+        rc == 0 && data == 0
+    }
+
+    fn want_dark(pref: &str) -> bool {
+        match pref {
+            "dark" => true,
+            "light" => false,
+            _ => system_dark(),
+        }
+    }
+
+    fn wide_eq(p: *const u16, s: &str) -> bool {
+        let mut i = 0usize;
+        for c in s.encode_utf16() {
+            if unsafe { *p.add(i) } != c {
+                return false;
+            }
+            i += 1;
+        }
+        unsafe { *p.add(i) == 0 }
+    }
+
+    /// Menu konteks (tray) ikut gelap/terang — API tak terdokumentasi uxtheme (Windows 10 1903+)
+    fn set_app_dark_mode(dark: bool) {
+        unsafe {
+            let lib = wide("uxtheme.dll");
+            let m = LoadLibraryW(lib.as_ptr());
+            if m.is_null() {
+                return;
+            }
+            // #135 SetPreferredAppMode(mode): 2 = ForceDark, 3 = ForceLight
+            if let Some(f) = GetProcAddress(m, 135usize as *const u8) {
+                let f: extern "system" fn(i32) -> i32 = std::mem::transmute(f);
+                f(if dark { 2 } else { 3 });
+            }
+            // #136 FlushMenuThemes
+            if let Some(f) = GetProcAddress(m, 136usize as *const u8) {
+                let f: extern "system" fn() = std::mem::transmute(f);
+                f();
+            }
+        }
+    }
+
+    /// Terapkan tema ke seluruh jendela: warna, title bar, dan kontrol bawaan Windows
+    fn apply_theme(hwnd: HWND, dark: bool) {
+        let Some(ctx) = CTX.get() else { return };
+        DARK_ON.store(dark, Ordering::Relaxed);
+        set_app_dark_mode(dark);
+        make_brushes();
+        unsafe {
+            SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, br_bg());
+            let flag: i32 = dark as i32;
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                &flag as *const i32 as *const c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
+            let explorer = wide(if dark { "DarkMode_Explorer" } else { "Explorer" });
+            let cfd = wide("DarkMode_CFD");
+            let empty = wide("");
+            for e in &ctx.reg {
+                let h = e.h as HWND;
+                let mut cls = [0u16; 32];
+                let n = GetClassNameW(h, cls.as_mut_ptr(), cls.len() as i32).max(0) as usize;
+                let cls = String::from_utf16_lossy(&cls[..n]).to_ascii_uppercase();
+                let style = GetWindowLongW(h, GWL_STYLE) as u32;
+                match cls.as_str() {
+                    "BUTTON" if style & 0xF == BS_OWNERDRAW as u32 => {}
+                    "BUTTON" if style & 0xF == BS_AUTOCHECKBOX as u32 => {
+                        // Checkbox bertema selalu memakai teks hitam -> pakai gaya klasik saat gelap
+                        if dark {
+                            SetWindowTheme(h, empty.as_ptr(), empty.as_ptr());
+                        } else {
+                            SetWindowTheme(h, null(), null());
+                        }
+                    }
+                    "BUTTON" => {
+                        SetWindowTheme(h, explorer.as_ptr(), null());
+                    }
+                    "EDIT" | "COMBOBOX" => {
+                        if dark {
+                            SetWindowTheme(h, cfd.as_ptr(), null());
+                        } else {
+                            SetWindowTheme(h, null(), null());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        set_text(ctx.ui.btn_theme, theme_label());
+        refresh_status(hwnd, false);
+        update_footer();
+        unsafe {
+            RedrawWindow(hwnd, null(), null_mut(), RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+        }
+    }
+
     fn paint(hwnd: HWND) {
         let Some(ctx) = CTX.get() else { return };
         unsafe {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
-            let pen = CreatePen(PS_SOLID, 1, CLR_BORDER);
+            let pen = CreatePen(PS_SOLID, 1, pal().border);
             let old_pen = SelectObject(hdc, pen);
-            let old_br = SelectObject(hdc, ctx.br_card as _);
+            let old_br = SelectObject(hdc, br_card() as _);
             if let Ok(cards) = ctx.cards.lock() {
                 for (c, is_field) in cards.iter() {
                     let r = if *is_field { sc(8) } else { sc(12) };
-                    SelectObject(hdc, if *is_field { ctx.br_field } else { ctx.br_card } as _);
+                    SelectObject(hdc, if *is_field { br_field() } else { br_card() } as _);
                     RoundRect(hdc, c.left, c.top, c.right, c.bottom, r, r);
                 }
             }
             // Garis pemisah di bawah navigasi tab
             let mut rc: RECT = std::mem::zeroed();
             GetClientRect(hwnd, &mut rc);
-            let line_br = CreateSolidBrush(CLR_BORDER);
+            let line_br = CreateSolidBrush(pal().border);
             let line = RECT {
                 left: sc(20),
                 top: sc(120),
@@ -879,29 +1078,30 @@ mod win_gui {
         let white = rgb(255, 255, 255);
         let on = SERVICE_ON.load(Ordering::Relaxed);
         let (fill, text) = match ctx.ui.nav.iter().position(|n| *n == h) {
-            Some(i) if i == TAB.load(Ordering::Relaxed) => (Some(CLR_ACCENT), white),
-            Some(_) => (if pressed { Some(CLR_NAV_PRESSED) } else { None }, CLR_TEXT),
-            None if disabled => (Some(CLR_DISABLED), white),
+            Some(i) if i == TAB.load(Ordering::Relaxed) => (Some(pal().accent), white),
+            Some(_) => (if pressed { Some(pal().nav_pressed) } else { None }, pal().text),
+            None if disabled => (Some(pal().disabled), white),
+            None if h == ctx.ui.btn_theme => (Some(if pressed { pal().nav_pressed } else { pal().card }), pal().text),
             // Tombol Mulai (hijau) / Hentikan (merah)
             None if h == ctx.ui.btn_service => {
                 let c = match (on, pressed) {
-                    (true, false) => CLR_RED,
-                    (true, true) => CLR_RED_DARK,
-                    (false, false) => CLR_GREEN,
-                    (false, true) => CLR_GREEN_DARK,
+                    (true, false) => pal().red,
+                    (true, true) => pal().red_dark,
+                    (false, false) => pal().green,
+                    (false, true) => pal().green_dark,
                 };
                 (Some(c), white)
             }
-            None => (Some(if pressed { CLR_ACCENT_DARK } else { CLR_ACCENT }), white),
+            None => (Some(if pressed { pal().accent_dark } else { pal().accent }), white),
         };
         let on_card = ctx.reg.iter().any(|e| e.h == h && e.kind != Kind::OnGray);
         unsafe {
             let hdc = dis.hDC;
             let mut rc = dis.rcItem;
-            FillRect(hdc, &rc, if on_card { ctx.br_card } else { ctx.br_bg } as HBRUSH);
+            FillRect(hdc, &rc, if on_card { br_card() } else { br_bg() } as HBRUSH);
             if let Some(c) = fill {
                 let br = CreateSolidBrush(c);
-                let pen = CreatePen(PS_SOLID, 1, c);
+                let pen = CreatePen(PS_SOLID, 1, if h == ctx.ui.btn_theme { pal().border } else { c });
                 let ob = SelectObject(hdc, br);
                 let op = SelectObject(hdc, pen);
                 let r = sc(8);
@@ -934,28 +1134,28 @@ mod win_gui {
             match e.kind {
                 Kind::Field => {
                     SetBkMode(hdc, TRANSPARENT as i32);
-                    SetTextColor(hdc, CLR_TEXT);
-                    Some(ctx.br_field as LRESULT)
+                    SetTextColor(hdc, pal().text);
+                    Some(br_field() as LRESULT)
                 }
                 Kind::OnGray | Kind::MutedGray | Kind::ValueGray => {
                     SetBkMode(hdc, TRANSPARENT as i32);
                     let color = match e.kind {
-                        Kind::OnGray => CLR_TEXT,
-                        Kind::ValueGray => value_color(ctx, ctrl).unwrap_or(CLR_MUTED),
-                        _ => CLR_MUTED,
+                        Kind::OnGray => pal().text,
+                        Kind::ValueGray => value_color(ctx, ctrl).unwrap_or(pal().muted),
+                        _ => pal().muted,
                     };
                     SetTextColor(hdc, color);
-                    Some(ctx.br_bg as LRESULT)
+                    Some(br_bg() as LRESULT)
                 }
                 Kind::Card | Kind::CardMuted | Kind::Ctrl | Kind::Value => {
                     SetBkMode(hdc, TRANSPARENT as i32);
                     let color = match e.kind {
-                        Kind::CardMuted => CLR_MUTED,
-                        Kind::Value => value_color(ctx, ctrl).unwrap_or(CLR_TEXT),
-                        _ => CLR_TEXT,
+                        Kind::CardMuted => pal().muted,
+                        Kind::Value => value_color(ctx, ctrl).unwrap_or(pal().text),
+                        _ => pal().text,
                     };
                     SetTextColor(hdc, color);
-                    Some(ctx.br_card as LRESULT)
+                    Some(br_card() as LRESULT)
                 }
             }
         }
@@ -1013,38 +1213,38 @@ mod win_gui {
         // Status utama
         set_text(u.btn_service, if on { "■   Hentikan Remote" } else { "▶   Mulai Remote" });
         let (state_txt, state_clr) = if !on {
-            ("●  Remote mati — PC ini tidak bisa diremote", CLR_RED)
+            ("●  Remote mati — PC ini tidak bisa diremote", pal().red)
         } else if mode == MODE_CLOUDFLARE && !tunnel.running {
-            ("●  Siap di jaringan lokal — tunnel internet belum terhubung", CLR_AMBER)
+            ("●  Siap di jaringan lokal — tunnel internet belum terhubung", pal().amber)
         } else {
-            ("●  Siap — PC ini bisa diremote", CLR_GREEN)
+            ("●  Siap — PC ini bisa diremote", pal().green)
         };
         set_text(u.lbl_state, state_txt);
         colors.push((u.lbl_state, state_clr));
 
         if on {
             set_text(u.lbl_web_v, &format!("●  Aktif (port {port})"));
-            colors.push((u.lbl_web_v, CLR_GREEN));
+            colors.push((u.lbl_web_v, pal().green));
         } else {
             set_text(u.lbl_web_v, "○  Mati");
-            colors.push((u.lbl_web_v, CLR_MUTED));
+            colors.push((u.lbl_web_v, pal().muted));
         }
 
         if diag.rdp_port_open {
             set_text(u.lbl_rdp_v, &format!("●  Aktif (port {})", cfg.rdp_port));
-            colors.push((u.lbl_rdp_v, CLR_GREEN));
+            colors.push((u.lbl_rdp_v, pal().green));
         } else {
             set_text(u.lbl_rdp_v, "○  Belum aktif (opsional)");
-            colors.push((u.lbl_rdp_v, CLR_MUTED));
+            colors.push((u.lbl_rdp_v, pal().muted));
         }
 
         let (net_txt, net_clr) = match mode {
-            MODE_LOCAL => ("○  Hanya jaringan lokal / Tailscale".to_string(), CLR_MUTED),
-            _ if !on => ("○  Mati".to_string(), CLR_MUTED),
-            MODE_CLOUDFLARE if tunnel.running => ("●  Terhubung lewat Cloudflare Tunnel".to_string(), CLR_GREEN),
-            MODE_CLOUDFLARE => ("●  Cloudflare Tunnel belum terhubung".to_string(), CLR_AMBER),
-            MODE_DOMAIN => (format!("●  Lewat domain sendiri ({})", cfg.web_base_url()), CLR_TEXT),
-            _ => ("○  Hanya jaringan lokal / Tailscale".to_string(), CLR_MUTED),
+            MODE_LOCAL => ("○  Hanya jaringan lokal / Tailscale".to_string(), pal().muted),
+            _ if !on => ("○  Mati".to_string(), pal().muted),
+            MODE_CLOUDFLARE if tunnel.running => ("●  Terhubung lewat Cloudflare Tunnel".to_string(), pal().green),
+            MODE_CLOUDFLARE => ("●  Cloudflare Tunnel belum terhubung".to_string(), pal().amber),
+            MODE_DOMAIN => (format!("●  Lewat domain sendiri ({})", cfg.web_base_url()), pal().text),
+            _ => ("○  Hanya jaringan lokal / Tailscale".to_string(), pal().muted),
         };
         set_text(u.lbl_net_v, &net_txt);
         colors.push((u.lbl_net_v, net_clr));
@@ -1067,15 +1267,15 @@ mod win_gui {
             format!("{} perangkat: {}{more}", sessions.len(), names.join(", "))
         };
         set_text(u.lbl_sess_v, &sess_txt);
-        colors.push((u.lbl_sess_v, if sessions.is_empty() || !on { CLR_MUTED } else { CLR_ACCENT }));
+        colors.push((u.lbl_sess_v, if sessions.is_empty() || !on { pal().muted } else { pal().accent }));
 
         // Alamat akses
         if on {
             set_text(u.lbl_conn_hint, "Buka salah satu alamat di bawah lewat browser di perangkat lain, lalu login.");
-            colors.push((u.lbl_conn_hint, CLR_MUTED));
+            colors.push((u.lbl_conn_hint, pal().muted));
         } else {
             set_text(u.lbl_conn_hint, "Remote sedang mati — klik \"Mulai Remote\" di atas agar alamat ini bisa dipakai.");
-            colors.push((u.lbl_conn_hint, CLR_AMBER));
+            colors.push((u.lbl_conn_hint, pal().amber));
         }
         set_text(u.edt_lan, &prev.lan_web_url);
         match &prev.tailscale_web_url {
@@ -1100,10 +1300,10 @@ mod win_gui {
 
         if default_pw {
             set_text(u.lbl_login, "⚠  Login awal: admin / admin123 — segera ganti password di tab Pengguna.");
-            colors.push((u.lbl_login, CLR_AMBER));
+            colors.push((u.lbl_login, pal().amber));
         } else {
             set_text(u.lbl_login, "✓  Login memakai akun yang terdaftar di tab Pengguna.");
-            colors.push((u.lbl_login, CLR_GREEN));
+            colors.push((u.lbl_login, pal().green));
         }
 
         enable(u.btn_tunnel_start, !tunnel.running && on);
@@ -1245,11 +1445,11 @@ mod win_gui {
         let custom = FOOTER_MSG.lock().map(|m| m.clone()).unwrap_or_default();
         let info = UPDATE_INFO.lock().ok().and_then(|i| i.clone());
         let (txt, clr) = if !custom.is_empty() {
-            (custom, CLR_ACCENT)
+            (custom, pal().accent)
         } else if let (true, Some(i)) = (UPDATE_AVAIL.load(Ordering::Relaxed), &info) {
-            (format!("⬆  Versi baru v{} tersedia (sekarang v{CURRENT_VERSION})", i.version), CLR_ACCENT)
+            (format!("⬆  Versi baru v{} tersedia (sekarang v{CURRENT_VERSION})", i.version), pal().accent)
         } else {
-            (format!("{APP_NAME} v{CURRENT_VERSION}"), CLR_MUTED)
+            (format!("{APP_NAME} v{CURRENT_VERSION}"), pal().muted)
         };
         if let Ok(mut v) = ctx.value_colors.lock() {
             v.retain(|(h, _)| *h != u.lbl_footer);
@@ -1624,6 +1824,13 @@ mod win_gui {
                 open_url(&format!("http://127.0.0.1:{port}/dashboard"));
             }
             ID_BTN_TRAY => hide_to_tray(hwnd),
+            ID_BTN_THEME => {
+                let dark = !DARK_ON.load(Ordering::Relaxed);
+                apply_theme(hwnd, dark);
+                let mut cfg = ctx.state.get_config();
+                cfg.theme = if dark { "dark" } else { "light" }.to_string();
+                let _ = ctx.state.update_config(cfg);
+            }
             ID_TRAY_SHOW => show_window(hwnd),
             ID_TRAY_QUIT => quit_app(hwnd),
             ID_BTN_COPY_LAN => on_copy(hwnd, u.btn_copy_lan, u.edt_lan),
@@ -1796,6 +2003,23 @@ mod win_gui {
                 }
                 0
             }
+            WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX if DARK_ON.load(Ordering::Relaxed) => unsafe {
+                let hdc = wparam as HDC;
+                SetTextColor(hdc, pal().text);
+                SetBkColor(hdc, pal().field);
+                br_field() as LRESULT
+            },
+            WM_SETTINGCHANGE => {
+                // Windows berganti mode terang/gelap
+                if lparam != 0 && wide_eq(lparam as *const u16, "ImmersiveColorSet") {
+                    if let Some(ctx) = CTX.get() {
+                        if ctx.state.get_config().theme == "system" {
+                            apply_theme(hwnd, system_dark());
+                        }
+                    }
+                }
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
             WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => match ctl_color(wparam as HDC, lparam as isize) {
                 Some(r) => r,
                 None => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
@@ -1941,9 +2165,11 @@ mod win_gui {
                 ReleaseDC(null_mut(), sdc);
             }
 
-            let br_bg = CreateSolidBrush(CLR_BG);
-            let br_card = CreateSolidBrush(CLR_CARD);
-            let br_field = CreateSolidBrush(CLR_FIELD);
+            // Tema: ikut pengaturan / Windows
+            DARK_ON.store(want_dark(&cfg.theme), Ordering::Relaxed);
+            set_app_dark_mode(DARK_ON.load(Ordering::Relaxed));
+            make_brushes();
+            let br_bg = br_bg() as HBRUSH;
             let hinst = GetModuleHandleW(null());
             let res_icon = 1usize as *const u16;
             let mut icon_big = LoadIconW(hinst, res_icon);
@@ -2020,6 +2246,7 @@ mod win_gui {
                 f_reg,
             );
             let btn_open_web = b.owner_button(None, a, Kind::OnGray, "Buka Dashboard Web", ID_BTN_OPEN_WEB, f_btn);
+            let btn_theme = b.owner_button(None, a, Kind::OnGray, theme_label(), ID_BTN_THEME, f_btn);
             let nav = [
                 b.owner_button(None, a, Kind::OnGray, "Beranda", ID_NAV_HOME, f_btn),
                 b.owner_button(None, a, Kind::OnGray, "Pengaturan", ID_NAV_SETTINGS, f_btn),
@@ -2162,7 +2389,7 @@ mod win_gui {
             );
 
             let ui = Ui {
-                lbl_title, lbl_sub, btn_open_web, nav, lbl_footer, btn_tray,
+                lbl_title, lbl_sub, btn_open_web, btn_theme, nav, lbl_footer, btn_tray,
                 btn_check_update, btn_do_update,
                 lbl_state, btn_service, lbl_web_k, lbl_web_v, lbl_rdp_k, lbl_rdp_v, btn_enable_rdp,
                 lbl_net_k, lbl_net_v, lbl_sess_k, lbl_sess_v,
@@ -2187,13 +2414,11 @@ mod win_gui {
                 reg: b.reg,
                 cards: Mutex::new(Vec::new()),
                 value_colors: Mutex::new(Vec::new()),
-                br_bg: br_bg as isize,
-                br_card: br_card as isize,
-                br_field: br_field as isize,
                 font_btn: f_btn as isize,
                 icon_small: icon_small as isize,
             });
 
+            apply_theme(hwnd, DARK_ON.load(Ordering::Relaxed));
             add_tray_icon(hwnd);
             update_footer();
             if cfg.start_service_on_launch {
